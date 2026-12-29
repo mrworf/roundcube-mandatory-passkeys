@@ -1,0 +1,250 @@
+import {chromium} from 'playwright';
+import {execFileSync} from 'node:child_process';
+import {writeFileSync,unlinkSync,renameSync} from 'node:fs';
+import assert from 'node:assert/strict';
+const origin='https://localhost:8943';
+const compose=(...args)=>execFileSync('docker',['compose','-f','integration.yaml','exec','-T',...args],{encoding:'utf8'}).trim();
+const issue=user=>compose('web','php','plugins/passkeys/bin/passkeys.php','enroll',user+'@example.org');
+const stack=(args,env={})=>execFileSync('docker',['compose','-f','integration.yaml',...args],
+    {env:{...process.env,...env},stdio:'pipe'});
+const browser=await chromium.launch({executablePath:process.env.CHROME_BIN});
+async function client(prf=true) {
+    const context=await browser.newContext({ignoreHTTPSErrors:true,timezoneId:'Pacific/Auckland'});
+    const page=await context.newPage();
+    page.setDefaultTimeout(8000);
+    const cdp=await context.newCDPSession(page);
+    await cdp.send('WebAuthn.enable');
+    const {authenticatorId}=await cdp.send('WebAuthn.addVirtualAuthenticator',{options:{
+        protocol:'ctap2',ctap2Version:'ctap2_1',transport:'internal',hasResidentKey:true,
+        hasUserVerification:true,isUserVerified:true,hasPrf:prf,automaticPresenceSimulation:true
+    }});
+    page.on('pageerror',e=>console.log('Error',e.message));
+    const logins=[];
+    page.on('response',r=>{
+        if(r.url().endsWith('action=login') && r.status()===302) logins.push(Object.keys(r.request().postDataJSON()).sort().join(','));
+    });
+    page.on('response',r=>{if(r.url().includes('plugin.mp-'))console.log(r.url().split('plugin.mp-')[1],r.status())});
+    await page.goto(origin);
+    return {page,cdp,authenticatorId,logins};
+}
+async function fill({page},user,password) {
+    const token=issue(user);
+    await page.locator('summary').first().click();
+    for (const [field,value] of Object.entries({mailbox:user+'@example.org',name:user+' main',invitation:token,password})) {
+        await page.fill('#mp-'+field,value);
+    }
+    await page.click('#mp-enroll');
+}
+async function enroll(client,user,password) {
+    const {page}=client;
+    await fill(client,user,password);
+    await page.waitForURL(/_task=mail/);
+    console.log('PASS enrolled and signed in',user);
+}
+try {
+    const status=async()=> (await fetchWithBrowser()).status();
+    const unsupported=await client(false);
+    const fetchWithBrowser=()=>unsupported.page.request.get(origin);
+    const check=unsupported.page;
+    assert.equal(await check.locator('#mp-help a').count(),2);
+    await check.locator('#mp-help summary').click();
+    assert.ok((await check.locator('#mp-help').innerText()).includes('Help for test users'));
+    const tryPost=(page,action,fields={})=>page.evaluate(async ({action,fields})=>{
+        const r=await fetch('./?_task='+rcmail.env.task+'&_action='+action,{
+            method:'POST',body:new URLSearchParams({_token:rcmail.env.request_token,...fields})});
+        return r.status;
+    },{action,fields});
+    assert.equal(await tryPost(check,'login',{_user:'lee@example.org',_pass:'orchid'}),403);
+    assert.equal(await tryPost(check,'plugin.mp-challenge',{_token:'invalid'}),403);
+    await fill(unsupported,'lee','orchid');
+    await check.waitForFunction(()=>document.querySelector('#mp-status').textContent.includes('PRF'));
+    console.log('PASS help, password denial, invalid CSRF and unsupported PRF');
+    const lee=await client();
+    const sensitive = [];
+    lee.page.on('request',r=>{
+        if (r.url().includes('plugin.mp-begin')) sensitive.push(r.postDataJSON().invitation);
+        if (r.url().endsWith('_action=login')) sensitive.push(r.postDataJSON().inner);
+    });
+    let registered=false;
+    await lee.page.route('**/*plugin.mp-assert',async route=>{
+        const result=await lee.page.request.get(origin+'/?_task=mail');
+        registered=(await result.text()).includes('id="mp-sign"');
+        await route.continue();
+    },{times:1});
+    await enroll(lee,'lee','orchid');
+    assert.ok(registered,'registration must not authorize mail');
+    assert.deepEqual(lee.logins,['_token,inner']);
+    const page=lee.page;
+    const cookies=await page.context().cookies();
+    assert.ok(cookies.filter(c=>c.name.startsWith('roundcube')).every(c=>c.httpOnly && c.secure && c.sameSite==='Strict'));
+    console.log('PASS registration alone denied, native cookies and passwordless login fields');
+    const snapshot=compose('db','pg_dump','-U','postgres','-d','roundcube','--data-only','-t','mp_*');
+    const logs=stack(['logs','web','gateway']).toString();
+    assert.equal(sensitive.length,2);
+    assert.ok(['orchid',...sensitive].every(value=>value && !snapshot.includes(value) && !logs.includes(value)));
+    console.log('PASS plugin data dump and HTTP logs exclude test password, invitation and intermediate');
+    const sam=await client();
+    await enroll(sam,'sam','peach');
+    const sent=await page.evaluate(async()=>{
+        const compose=await fetch('./?_task=mail&_action=compose');
+        const id=new URL(compose.url).searchParams.get('_id');
+        const form=new FormData();
+        form.append('_token',rcmail.env.request_token);
+        form.append('_attachments[]',new File(['enclosed sample'],'sample.txt',{type:'text/plain'}));
+        const upload=await fetch('./?_task=mail&_action=upload&_id='+id+'&_uploadid=1',{method:'POST',body:form});
+        if(!(await upload.text()).includes('add2attachment_list')) throw Error('Upload failed');
+        const response=await fetch('./?_task=mail&_action=send',{method:'POST',body:new URLSearchParams({
+            _token:rcmail.env.request_token,_id:id,_from:'lee@example.org',_to:'sam@example.org',_subject:'Lab message',
+            _message:'Automated GreenMail delivery',_is_html:0,_framed:1
+        })});
+        return (await response.text()).includes('sent_successfully');
+    });
+    assert.ok(sent);
+    await sam.page.reload();
+    await sam.page.getByText('Lab message',{exact:false}).first().waitFor();
+    const uid=await sam.page.locator('#messagelist tbody tr').first().getAttribute('id');
+    const path='/?_task=mail&_action=get&_mbox=INBOX&_uid='+Buffer.from(uid.slice(6),'base64url').toString()+'&_part=2';
+    const attachment=await sam.page.evaluate(async path=>(await fetch(path)).text(),path);
+    assert.ok(attachment.includes('enclosed sample'), 'attachment download '+uid+' '+attachment.slice(0,80));
+    console.log('PASS native SMTP and IMAP delivery including attachment');
+    await page.goto(origin+'/?_task=settings');
+    await page.locator('a[href*=passkeys]').click();
+    await page.waitForURL(/plugin.passkeys/);
+    await page.locator('.mp-list').waitFor();
+    await page.waitForFunction(()=>!!document.querySelector('time').textContent);
+    console.log('PASS native Settings navigation');
+    await page.goto(origin+'/?_task=settings&_action=plugin.passkeys');
+    await page.locator('.mp-list').waitFor();
+    const localTime=await page.locator('time').last().evaluate(t=>new Intl.DateTimeFormat(undefined,{dateStyle:'medium',timeStyle:'medium',timeZone:'Pacific/Auckland'}).format(new Date(t.dateTime))===t.textContent);
+    assert.ok(localTime);
+    assert.match(await page.locator('tr[data-key] td').nth(3).innerText(),/^\d+\./);
+    const only=await page.locator('[data-key]').getAttribute('data-key');
+    assert.equal(await tryPost(page,'plugin.mp-challenge',{intent:'delete',target:only}),403);
+    console.log('PASS local timestamp, IP, server rejects last-key deletion');
+    assert.equal(await page.locator('[data-op=delete]').isDisabled(),true);
+    page.on('dialog',dialog=>dialog.accept('Spare'));
+    await page.click('[data-op=rename]');
+    await page.getByText('Spare',{exact:false}).first().waitFor();
+    console.log('PASS rename');
+    await page.route('**/*plugin.mp-manage',async route=>{
+        const response=await route.fetch();
+        await lee.cdp.send('WebAuthn.setAutomaticPresenceSimulation',{authenticatorId:lee.authenticatorId,enabled:false});
+        await lee.cdp.send('WebAuthn.addVirtualAuthenticator',{options:{
+            protocol:'ctap2',ctap2Version:'ctap2_1',transport:'usb',hasResidentKey:true,
+            hasUserVerification:true,isUserVerified:true,hasPrf:true,automaticPresenceSimulation:true
+        }});
+        await route.fulfill({response});
+    },{times:1});
+    await page.click('[data-op=add]');
+    await page.locator('[data-key]').nth(1).waitFor();
+    console.log('PASS additional key activation');
+    const firstCookies=await page.context().cookies();
+    await page.context().clearCookies();
+    await page.goto(origin);
+    await page.click('#mp-sign');
+    await page.waitForURL(/_task=mail/);
+    console.log('PASS repeat login with spare');
+    await page.goto(origin+'/?_task=settings&_action=plugin.passkeys');
+    await page.locator('[data-op=delete]').first().click();
+    await page.locator('[data-key]').nth(1).waitFor({state:'detached'});
+    await page.locator('[data-op=delete]:disabled').waitFor();
+    console.log('PASS deletion and last-key guard');
+    const old=await browser.newContext({ignoreHTTPSErrors:true});
+    await old.addCookies(firstCookies);
+    assert.ok((await (await old.request.get(origin+'/?_task=mail')).text()).includes('id="mp-sign"'));
+    assert.deepEqual(lee.logins,['_token,inner','_token,inner']);
+    const before=await page.context().cookies();
+    await page.context().clearCookies();
+    await page.goto(origin);
+    let held;
+    await page.route('**/*_action=login',async route=>{
+        held=route.request().postDataJSON();
+        issue('lee');
+        await route.continue();
+    },{times:1});
+    const denied=page.waitForResponse(r=>r.url().endsWith('action=login'));
+    await page.click('#mp-sign');
+    assert.equal((await denied).status(),403);
+    await page.waitForURL(/_action=login/);
+    await page.goto(origin);
+    assert.equal(await tryPost(page,'login',{inner:held.inner}),403);
+    await old.addCookies(before);
+    for (const route of ['/?_task=mail','/?_task=settings',path,'/?_task=mail&_action=refresh']) {
+        const response=await old.request.get(origin+route);
+        assert.ok(response.status()===403 || (await response.text()).includes('id="mp-sign"'));
+    }
+    await sam.page.reload();
+    assert.equal(await sam.page.evaluate(()=>rcmail.env.task),'mail');
+    console.log('PASS deletion revokes old key sessions, reset interrupts login, blocks replay and spares Sam');
+    for (const [marker,on,off] of [
+        ['plugin disabled',()=>writeFileSync('local/disabled','1'),()=>unlinkSync('local/disabled')],
+        ['alternate auth plugin',()=>writeFileSync('local/alternate','1'),()=>unlinkSync('local/alternate')],
+        ['missing wrapping key',()=>renameSync('local/server','local/parked'),()=>renameSync('local/parked','local/server')]
+    ]) {
+        on();
+        try {assert.ok(await status()>=400,marker)} finally {off()}
+        assert.equal(await status(),200);
+        console.log('PASS closed gateway for '+marker);
+    }
+    const draft=await sam.page.evaluate(async()=>{
+        const compose=await fetch('./?_task=mail&_action=compose');
+        const id=new URL(compose.url).searchParams.get('_id');
+        const response=await fetch('./?_task=mail&_action=send',{method:'POST',body:new URLSearchParams({
+            _token:rcmail.env.request_token,_id:id,_from:'sam@example.org',_to:'lee@example.org',
+            _subject:'Saved before timeout',_message:'Unsent sample',_is_html:0,_draft:1,_framed:1
+        })});
+        return (await response.text()).includes('set_draft_id');
+    });
+    assert.ok(draft,'Saved draft UID');
+    const sid=(await sam.page.context().cookies()).find(c=>c.name==='roundcube_sessid').value;
+    execFileSync('docker',['compose','-f','integration.yaml','exec','-T','web','php','/opt/check-session.php'],{input:sid});
+    console.log('PASS active session password absent in clear, absolute expiry despite activity');
+    compose('cache','redis-cli','DEL','mp:idle:'+sid);
+    const refresh=await sam.page.request.get(origin+'/?_task=mail&_action=refresh');
+    assert.equal(refresh.status(),403);
+    console.log('PASS background refresh denied on idle expiry');
+    async function repeat() {
+        await sam.page.context().clearCookies();
+        await sam.page.goto(origin);
+        await sam.page.click('#mp-sign');
+        await sam.page.waitForURL(/_task=mail/);
+    }
+    await repeat();
+    await sam.page.goto(origin+'/?_task=mail&_mbox=Drafts');
+    await sam.page.getByText('Saved before timeout',{exact:false}).first().waitFor();
+    console.log('PASS saved draft survives idle expiry and reauthentication');
+    writeFileSync('local/ip-change','1');
+    try {
+        assert.equal((await sam.page.request.get(origin+'/?_task=mail')).status(),403);
+    } finally {unlinkSync('local/ip-change')}
+    console.log('PASS changed client IP rejected');
+    await repeat();
+    await sam.page.goto(origin+'/?_task=logout&_token='+encodeURIComponent(await sam.page.evaluate(()=>rcmail.env.request_token)));
+    await sam.page.locator('#mp-sign').waitFor();
+    console.log('PASS native logout returns to mandatory sign-in');
+    const mail=['up','-d','--force-recreate','mail'];
+    try {
+        stack(mail,{SAM_TEST_PASSWORD:'rotated'});
+        await sam.page.waitForTimeout(3500);
+        const denied=sam.page.waitForResponse(r=>r.url().endsWith('action=login'));
+        await sam.page.click('#mp-sign');
+        assert.equal((await denied).status(),401);
+        await sam.page.waitForURL(/_action=login/);
+        await sam.page.locator('#mp-sign').waitFor();
+        console.log('PASS stale backend password denied');
+    } finally {stack(mail)}
+    stack(['stop','cache']);
+    try {
+        assert.ok(await status()>=400);
+        try {
+            issue('sam');
+            throw Error('Expected pending cleanup');
+        } catch (error) {assert.equal(error.status,3)}
+        assert.equal(compose('db','psql','-U','postgres','-d','roundcube','-Atc','select count(*) from mp_cleanup'),'1');
+    } finally {stack(['start','cache'])}
+    await sam.page.waitForTimeout(1200);
+    compose('web','php','plugins/passkeys/bin/passkeys.php','cleanup');
+    assert.equal(compose('db','psql','-U','postgres','-d','roundcube','-Atc','select count(*) from mp_cleanup'),'0');
+    assert.equal(await status(),200);
+    console.log('PASS Redis outage blocks access, reset commits and cleanup retries');
+} finally {await browser.close()}

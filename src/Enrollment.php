@@ -58,7 +58,7 @@ final class Enrollment
             $flows = $this->query('DELETE FROM mp_enrollment WHERE account_id=?', $id)->rowCount();
             if (!$new) {
                 $this->query('INSERT INTO mp_cleanup (account_id,generation) VALUES (?,?)', $id, $generation);
-                $generation = $this->query("UPDATE mp_account SET generation=generation+1,state='invited'
+                $generation = $this->query("UPDATE mp_account SET handle=DEFAULT,generation=generation+1,state='invited'
                     WHERE id=? RETURNING generation", $id)->fetchColumn();
             }
             $expires = $this->query("INSERT INTO mp_enrollment (account_id,generation,phase,digest,expires_at)

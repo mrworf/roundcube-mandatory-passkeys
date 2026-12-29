@@ -2,3 +2,9 @@
 /.env
 /config.local.php
 /secrets/
+node_modules/
+/tests/local/
+/deploy/secrets/
+/deploy/.env
+/tests/manual/
+/dist/

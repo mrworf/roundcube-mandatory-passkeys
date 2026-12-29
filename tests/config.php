@@ -1,5 +1,6 @@
 <?php
 return [
+    'redis' => 'cache',
     'dsn' => 'pgsql:host=store;dbname=postgres',
     'user' => 'postgres',
     'password' => 'disposable',

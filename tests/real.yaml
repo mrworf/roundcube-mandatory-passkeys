@@ -1,0 +1,24 @@
+name: mp-manual
+services:
+  web:
+    environment:
+      MAILBOX_FORMAT: ${MAILBOX_FORMAT:-email}
+      MAILBOX_DOMAIN: ${MAILBOX_DOMAIN:-}
+    volumes: !override
+      - ./real.php:/etc/passkeys/settings.php:ro
+      - ./manual/server:/tls/server:ro
+      - ./manual/session:/tls/session:ro
+    networks: [default, outbound]
+  gateway:
+    ports: !override ["127.0.0.1:8944:443"]
+    volumes: !override
+      - ./manual/cert.pem:/tls/cert.pem:ro
+      - ./manual/key.pem:/tls/key.pem:ro
+      - ../deploy/gateway.conf:/etc/nginx/conf.d/default.conf:ro
+networks:
+  outbound:
+    ipam: {config: [{subnet: "${MP_MANUAL_OUT:-10.226.117.64/28}"}]}
+  default:
+    ipam: {config: [{subnet: "${MP_MANUAL_NET:-10.226.117.32/28}"}]}
+  public:
+    ipam: {config: [{subnet: "${MP_MANUAL_PUBLIC:-10.226.117.48/28}"}]}

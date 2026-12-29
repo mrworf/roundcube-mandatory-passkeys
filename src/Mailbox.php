@@ -13,11 +13,12 @@ final readonly class Mailbox
     public static function resolve(array $config, string $input): self
     {
         $backend = $config['imap_host'] ?? null;
+        $fixture = ($config['greenmail'] ?? false) === true && $backend === 'mail:3143';
         $domain = $config['username_domain'] ?? '';
         $mode = $config['passkeys_login_format'] ?? null;
         $case = $config['login_lc'] ?? 2;
-        if (!is_string($backend) || !preg_match('~^(?:ssl|imaps|tls)://([a-z0-9.-]+):([1-9][0-9]{0,4})$~iD', $backend, $host)
-            || (int)$host[2] > 65535 || !filter_var($host[1], FILTER_VALIDATE_DOMAIN, FILTER_FLAG_HOSTNAME)
+        if (!is_string($backend) || (!$fixture && (!preg_match('~^(?:ssl|imaps|tls)://([a-z0-9.-]+):([1-9][0-9]{0,4})$~iD', $backend, $host)
+            || (int)$host[2] > 65535 || !filter_var($host[1], FILTER_VALIDATE_DOMAIN, FILTER_FLAG_HOSTNAME)))
             || !is_string($domain) || !in_array($case, [0, 1, 2, true, false], true)
             || !empty($config['user_aliases']) || !in_array($mode, ['local', 'email'], true)) {
             throw new InvalidArgumentException('Unsupported or ambiguous Roundcube configuration');

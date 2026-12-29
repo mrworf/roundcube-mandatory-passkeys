@@ -1,0 +1,10 @@
+.mp { text-align:left; line-height:1.5; }
+.mp label { display:block; margin: .8rem 0; }
+.mp summary { cursor:pointer; padding: .8rem 0; font-weight:600; }
+.mp details { margin-top:.5rem; }
+.mp input { margin-top:.3rem; }
+.mp [role=status] { margin-top:1rem; }
+.mp-list { padding:1.5rem; overflow:auto; }
+.mp-list td { overflow-wrap:anywhere; }
+.mp-list small { display:block; font-weight:bold; }
+.mp-list button { margin:.2rem; }

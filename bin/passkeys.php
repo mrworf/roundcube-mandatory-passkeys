@@ -3,30 +3,43 @@ declare(strict_types=1);
 
 use MandatoryPasskeys\Enrollment;
 use MandatoryPasskeys\Mailbox;
+use MandatoryPasskeys\Sessions;
 
 if (PHP_SAPI !== 'cli') {
     exit;
 }
 require dirname(__DIR__).'/vendor/autoload.php';
 
-if (($argv[1] ?? '') !== 'enroll' || !($argc === 3 || ($argc === 5 && $argv[3] === '--expires'))) {
+$cleanup = $argc === 2 && $argv[1] === 'cleanup';
+if (!$cleanup && (($argv[1] ?? '') !== 'enroll' || !($argc === 3 || ($argc === 5 && $argv[3] === '--expires')))) {
     fwrite(STDERR, "Usage: php bin/passkeys.php enroll MAILBOX [--expires 7d|24h]\n");
     exit(2);
 }
 
 try {
     $config = require getenv('PASSKEYS_CONFIG') ?: dirname(__DIR__).'/config.local.php';
+    $db = new PDO($config['dsn'], $config['user'], $config['password']);
+    if ($cleanup) {
+        fprintf(STDERR, "Cleaned %d sessions.\n", Sessions::drain($db,$config['redis']));
+        exit;
+    }
     $target = Mailbox::resolve($config, $argv[2]);
-    $store = new Enrollment(new PDO($config['dsn'], $config['user'], $config['password']));
+    $store = new Enrollment($db);
     $actor = getenv('PASSKEYS_OPERATOR') ?: ('uid:'.posix_geteuid());
     $result = $store->issue($target, $actor, $argv[4] ?? '7d');
     fprintf(STDERR, "%s on %s, generation %d, expires %s. Removed %d keys, %d vaults, %d enrollments.\n",
         $target->login, $target->backend, $result['generation'], $result['expires'],
         $result['keys'], $result['vaults'], $result['flows']);
     if ($result['generation'] > 1) {
-        fwrite(STDERR, "Session cleanup queued. Redis enforcement is not implemented yet.\n");
+        try {
+            fprintf(STDERR, "Cleaned %d sessions across queued resets.\n", Sessions::drain($db,$config['redis']));
+        } catch (Throwable) {
+            fwrite(STDERR, "Reset committed. Session cleanup pending. Run passkeys.php cleanup.\n");
+            $pending = true;
+        }
     }
     echo $result['token'], PHP_EOL;
+    exit(isset($pending) ? 3 : 0);
 } catch (InvalidArgumentException $e) {
     fwrite(STDERR, $e->getMessage()."\n");
     exit(2);

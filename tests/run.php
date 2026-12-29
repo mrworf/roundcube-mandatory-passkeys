@@ -77,3 +77,43 @@ for ($i=0; $i<5; ++$i) {
     $store->redeem($alice,$limit['token'],$browser,fn()=>false);
 }
 check(!$store->redeem($alice,$limit['token'],$browser,$ok),'attempt cap');
+
+$master = tempnam('/tmp','server');
+file_put_contents($master,bin2hex(random_bytes(32)));
+$envelope = new MandatoryPasskeys\Envelope($master);
+$account = $db->query("SELECT * FROM mp_account WHERE mailbox='alice@example.org'")->fetch();
+[$vault,$inner] = $envelope->create($account,'only-for-enrollment');
+check(!str_contains($vault,'only-for-enrollment') && $envelope->recover($account,$inner,$vault)==='only-for-enrollment',
+    'authenticated vault round trip requires the browser intermediate');
+foreach (['generation','mailbox','backend','handle','id'] as $field) {
+    $different = $account;
+    $different[$field] .= '2';
+    try {
+        $envelope->recover($different,$inner,$vault);
+        throw new RuntimeException('Invalid record binding');
+    } catch (DomainException) {
+        check(true,'binding rejects changed '.$field);
+    }
+}
+try {
+    $envelope->recover($account, MandatoryPasskeys\Envelope::encode(random_bytes(100)), $vault);
+    throw new RuntimeException('Unexpected recovery');
+} catch (DomainException) {
+    check(true,'outer ciphertext alone is unusable with the server key');
+}
+unlink($master);
+
+$help = fn(array $cfg)=>MandatoryPasskeys\Help::panel($cfg,'Need help?','Contact administrator','Support');
+for ($mask=0; $mask<=7; ++$mask) {
+    $panel = $help([
+        'passkeys_help_message'=>($mask&1) ? 'Contact <IT>' : null,
+        'passkeys_help_url'=>($mask&2) ? 'https://example.org/support' : null,
+        'passkeys_help_email'=>($mask&4) ? 'desk@example.org' : null,
+    ]);
+    check(str_contains($panel,'Contact administrator')===($mask===0)
+        && str_contains($panel,'Contact &lt;IT&gt;')===(bool)($mask&1)
+        && str_contains($panel,'https://example.org/support')===(bool)($mask&2)
+        && str_contains($panel,'mailto:desk@example.org')===(bool)($mask&4), "help combination $mask");
+}
+check(str_contains($help(['passkeys_help_url'=>'javascript:invalid','passkeys_help_email'=>'bad']),
+    'Contact administrator'), 'invalid support configuration uses default');

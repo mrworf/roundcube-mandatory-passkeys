@@ -1,5 +1,8 @@
 name: mandatory-enrollment-tests
 services:
+  cache:
+    image: redis:7.4.12-alpine
+    command: ["redis-server","--save","","--appendonly","no"]
   store:
     image: postgres:16-alpine
     environment:
@@ -27,3 +30,6 @@ services:
 networks:
   default:
     internal: true
+    ipam:
+      config:
+        - subnet: ${MP_UNIT_SUBNET:-10.226.117.0/28}

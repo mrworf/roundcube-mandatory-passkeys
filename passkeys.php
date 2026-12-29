@@ -1,0 +1,263 @@
+<?php
+declare(strict_types=1);
+
+use MandatoryPasskeys\{Ceremonies,Envelope,Sessions};
+
+require_once __DIR__.'/vendor/autoload.php';
+
+final class passkeys extends rcube_plugin
+{
+    private rcmail $app;
+    private PDO $db;
+    private Redis $cache;
+    private Sessions $sessions;
+    private Ceremonies $service;
+    private array $policy;
+    private ?array $candidate = null;
+
+    public function init()
+    {
+        if (PHP_SAPI==='cli') {
+            return;
+        }
+        try {
+            $this->app = rcmail::get_instance();
+            $p = $this->policy = require getenv('PASSKEYS_CONFIG');
+            $config = $this->app->config;
+            Envelope::require(RCMAIL_VERSION==='1.7.7' && rcube_utils::https_check()
+                && 'https://'.$_SERVER['HTTP_HOST']===$p['origin']
+                && $config->get('imap_host')===$p['imap_host']
+                && $config->get('smtp_host')===$p['smtp_host']
+                && $config->get('plugins')[0]==='passkeys'
+                && !array_diff($config->get('plugins'),['passkeys','archive','zipdownload','contextmenu','banner_ics',
+                    'newmail_notifier','html5_notifier','show_folder_size'])
+                && !array_diff($config->get('plugins'),$this->app->plugins->loaded_plugins())
+                && $config->get('login_lc',2)===($p['login_lc'] ?? 2)
+                && $config->get('username_domain','')===($p['username_domain'] ?? '')
+                && (bool)$config->get('username_domain_forced')===(bool)($p['username_domain_forced'] ?? false)
+                && !$config->get('oauth_provider') && !$config->get('user_aliases')
+                && $config->get('session_storage')==='redis' && $config->get('ip_check')
+                && strlen($config->get('des_key'))===32 && $config->get('cipher_method')==='AES-256-GCM'
+                && !hash_equals($config->get('des_key'),hex2bin(trim(file_get_contents($p['key'])))));
+            $this->db = new PDO($p['dsn'],$p['user'],$p['password']);
+            $this->cache = $this->app->get_redis();
+            $this->sessions = new Sessions($this->cache);
+            $this->service = new Ceremonies($this->db,$this->cache,$p,rcube_utils::remote_addr());
+        } catch (Throwable) {
+            $this->stop(503);
+        }
+        $this->add_texts('localization');
+        foreach (['startup','authenticate','login_after','logout_after','login_failed','loginform_content','settings_actions','session_destroy'] as $name) {
+            $this->add_hook($name,[$this,$name]);
+        }
+        $this->register_action('plugin.passkeys',[$this,'settings']);
+    }
+
+    public function ready(): bool
+    {
+        $this->db->query('SELECT k.pending_until,v.ciphertext,e.phase,a.handle FROM mp_account a, mp_credential k,
+            mp_vault v,mp_enrollment e,mp_cleanup,mp_audit LIMIT 0');
+        return (bool)$this->cache->ping() && $this->authenticate(['valid'=>true])['abort'];
+    }
+
+    private function stop(int $status): never
+    {
+        http_response_code($status);
+        header('Cache-Control: no-store');
+        exit('Webmail access unavailable');
+    }
+
+    private function failure(): void
+    {
+        error_log('Passkeys authentication failed from '.rcube_utils::remote_addr());
+    }
+
+    private function watch(array $ref): void
+    {
+        $sid = session_id();
+        register_shutdown_function(function () use ($ref,$sid) {
+            try {
+                if ($this->service->valid($ref) && $this->sessions->indexed($ref,$sid)) {
+                    return;
+                }
+            } catch (Throwable) {
+                // Erase a late session write if revocation cannot be ruled out.
+            }
+            $this->cache->del($sid);
+        });
+    }
+
+    public function startup($args)
+    {
+        $signed = !empty($_SESSION['user_id']);
+        $ref = $_SESSION['mp'] ?? null;
+        if ($signed) {
+            try {
+                Envelope::require($ref && $_SESSION['username']===$ref['mailbox']
+                    && $_SESSION['storage_host']===rcube_utils::parse_host_uri($this->policy['imap_host'],143,993)[0]
+                    && $this->service->valid($ref) && $this->app->session->check_auth()
+                    && $args['task']!=='login');
+                $this->sessions->check($ref);
+                $this->watch($ref);
+                if ($this->app->output->type==='html') {
+                    $this->include_script('client.js');
+                }
+            } catch (Throwable) {
+                $this->app->kill_session();
+                $this->stop(403);
+            }
+        } elseif ($ref) {
+            $this->stop(403);
+        }
+
+        $login = $args['task']==='login' && $args['action']==='login';
+        if (!$login && !str_starts_with($args['action'],'plugin.mp-')) {
+            return $args;
+        }
+        try {
+            Envelope::require($_SERVER['REQUEST_METHOD']==='POST' && $_POST && $this->app->check_request()
+                && ($_SERVER['HTTP_ORIGIN'] ?? '')===$this->policy['origin'] && ($signed || !empty($_SESSION['temp'])));
+            if ($login && (!isset($_POST['inner']) || !is_string($_POST['inner']))) {
+                $this->failure();
+                $this->stop(403);
+            }
+            $step = substr($args['action'],10);
+            if ($step==='activity' && $signed) {
+                $this->sessions->check($ref,true);
+                http_response_code(204);
+                exit;
+            }
+            $rate = 'mp:limit:'.rcube_utils::remote_addr().':'.intdiv(time(),60);
+            $count = $this->cache->incr($rate);
+            Envelope::require($count && $count<=120 && $this->cache->expire($rate,90));
+            if ($login) {
+                Envelope::require(!$signed && isset($_POST['inner']) && !isset($_POST['_user'])
+                    && !isset($_POST['_pass']) && !isset($_POST['_host']));
+                $this->candidate = $this->service->authorize($_POST['inner']);
+                return $args;
+            }
+            $payload = $this->service->dispatch($step,$_POST,$ref);
+            header('Cache-Control: no-store');
+            header('Content-Type: application/json');
+            echo json_encode($payload,JSON_THROW_ON_ERROR);
+            exit;
+        } catch (Throwable $error) {
+            $this->failure();
+            if ($this->policy['greenmail'] ?? false) {
+                error_log(get_class($error).' '.basename($error->getFile()).' '.$error->getLine().' caller '.($error->getTrace()[0]['line'] ?? 0));
+            }
+            $this->stop(403);
+        }
+    }
+
+    public function authenticate($args)
+    {
+        if (!isset($this->candidate[2]) || !$args['valid'] || !empty($args['abort'])) {
+            return ['valid'=>false,'abort'=>true,'break'=>true];
+        }
+        [, $user,$pass] = $this->candidate;
+        unset($this->candidate[2]);
+        return ['user'=>$user,'pass'=>$pass,'host'=>$this->policy['imap_host'],'cookiecheck'=>true,'break'=>true];
+    }
+
+    public function login_failed($args)
+    {
+        $this->candidate = null;
+        $this->failure();
+        return $args;
+    }
+
+    public function login_after($args)
+    {
+        try {
+            Envelope::require(isset($this->candidate[0]) && $_SESSION['storage_host']===
+                rcube_utils::parse_host_uri($this->policy['imap_host'],143,993)[0]);
+            $_SESSION['mp'] = $this->service->approve($this->candidate[0],$_SESSION['username']);
+            $this->watch($_SESSION['mp']);
+            return $args;
+        } catch (Throwable) {
+            $this->app->kill_session();
+            $this->stop(403);
+        }
+    }
+
+    public function logout_after($args)
+    {
+        // Do not reuse the old ID for a temporary login page. Parallel mail
+        // requests may still close the old session after logout.
+        $this->app->session->regenerate_id(true);
+        header('Location: ./',true,303);
+        exit;
+    }
+
+    public function session_destroy($args)
+    {
+        if (isset($_SESSION['mp'])) {
+            $this->sessions->end($_SESSION['mp']);
+        }
+        return $args;
+    }
+
+    private function help(): string
+    {
+        return MandatoryPasskeys\Help::panel($this->policy, $this->gettext('help'),
+            $this->gettext('contact'), $this->gettext('support'));
+    }
+
+    public function loginform_content($args)
+    {
+        $this->include_script('client.js');
+        $this->include_stylesheet('style.css');
+        $content = <<<'HTML'
+        <section class="mp">
+          <button type="button" id="mp-sign" class="btn btn-primary btn-block">Sign in with a passkey</button>
+          <details><summary>Enroll using an invitation</summary>
+            <label>Mailbox<input class="form-control" id="mp-mailbox" autocomplete="username"></label>
+            <label>Invitation<input class="form-control" id="mp-invitation" type="password" autocomplete="off"></label>
+            <label>Mailbox password<input class="form-control" id="mp-password" type="password" autocomplete="current-password"></label>
+            <label>Passkey name<input class="form-control" id="mp-name" maxlength="128"></label>
+            <button type="button" class="btn btn-secondary" id="mp-enroll">Create passkey</button>
+          </details>
+          <p role="status" id="mp-status"></p>
+          <noscript>JavaScript and a PRF-capable passkey are required.</noscript>
+        HTML;
+        $args['inputs'] = [];
+        $args['buttons'] = [['outterclass'=>'mp-wrapper','content'=>$content.$this->help().'</section>']];
+        return $args;
+    }
+
+    public function settings_actions($args)
+    {
+        $args['actions'][] = ['action'=>'plugin.passkeys','class'=>'passkeys','label'=>'keys','title'=>'keys','domain'=>'passkeys'];
+        return $args;
+    }
+
+    public function settings()
+    {
+        $this->include_stylesheet('style.css');
+        $this->register_handler('plugin.body',[$this,'table']);
+        $this->app->output->set_pagetitle('Passkeys');
+        $this->app->output->send('plugin');
+    }
+
+    public function table(): string
+    {
+        $ref = $_SESSION['mp'];
+        $rows = $this->service->listing($ref);
+        $html = '<section class="mp mp-list"><h2>Your passkeys</h2><table class="table"><thead><tr>
+            <th>Name</th><th>Created</th><th>Last used</th><th>IP address</th><th>Actions</th></tr></thead><tbody>';
+        foreach ($rows as $key) {
+            $id = htmlspecialchars($key['credential_id']);
+            $html .= '<tr data-key="'.$id.'"><td>'.htmlspecialchars($key['name']).
+                ($ref['credential_id']===$id ? ' <small>Current session</small>' : '').'</td>';
+            foreach (['created_at','last_used_at'] as $field) {
+                $html .= '<td>'.($key[$field] ? '<time datetime="'.date(DATE_ATOM,strtotime($key[$field])).'"></time>' : 'Never').'</td>';
+            }
+            $html .= '<td>'.htmlspecialchars($key['last_used_ip'] ?? '—').'</td><td>
+                <button data-op="rename">Rename</button> <button data-op="delete"'.
+                (count($rows)===1 ? ' disabled title="Keep at least one verified passkey"' : '').'>Delete</button></td></tr>';
+        }
+        return $html.'</tbody></table><button class="btn btn-primary" data-op="add">Add passkey</button>
+            <p role="status" id="mp-status"></p>'.$this->help().'</section>';
+    }
+}
