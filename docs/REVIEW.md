@@ -1,5 +1,7 @@
 # Security review and test results
 
+Read the [security review of revision 93499da](SECURITY-REVIEW.md) for current findings, recommended fixes and verification steps. The record below covers earlier work.
+
 **An independent security review and production rollout are still pending.** Developers reviewed the PHP, JavaScript, PostgreSQL schema, Docker configuration and proxy configuration on 29 December 2026 UTC. The review used the working tree based on commit `58957dffcc31760d89053996d753ec634e44d131`. Later browser tests cover additional changes.
 
 The tested flows showed no unauthorized mailbox access. The review did not assign a severity score to hypothetical attacks. The tests cannot establish how the system behaves on a compromised host.
