@@ -76,8 +76,20 @@ try {
     const fetchWithBrowser=()=>unsupported.page.request.get(origin);
     const check=unsupported.page;
     assert.equal(await check.locator('#mp-help a').count(),2);
-    await check.locator('#mp-help summary').click();
-    assert.ok((await check.locator('#mp-help').innerText()).includes('Help for test users'));
+    const help=check.locator('#mp-help summary');
+    const positions=()=>check.locator('#logo, #mp-sign, #mp-fields, #mp-help summary').evaluateAll(
+        nodes=>nodes.map(node=>{const {x,y}=node.getBoundingClientRect(); return [x,y]}));
+    const desktop=check.viewportSize();
+    for (const size of [{width:375,height:480},desktop]) {
+        await check.setViewportSize(size);
+        const closed=await positions();
+        await help.click();
+        assert.ok((await check.locator('#mp-help').innerText()).includes('Help for test users'));
+        assert.deepEqual(await positions(),closed);
+        await help.click();
+        assert.deepEqual(await positions(),closed);
+    }
+    console.log('PASS opening and closing help keeps login controls in place on small and desktop screens');
     const tryPost=(page,action,fields={})=>page.evaluate(async ({action,fields})=>{
         const r=await fetch('./?_task='+rcmail.env.task+'&_action='+action,{
             method:'POST',body:new URLSearchParams({_token:rcmail.env.request_token,...fields})});
