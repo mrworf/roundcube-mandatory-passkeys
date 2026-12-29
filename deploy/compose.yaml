@@ -2,6 +2,11 @@ name: mandatory-webmail
 x-hosts: &hosts
   MP_WEB_HOST: ${MP_WEB_HOST:?Set the public webmail hostname}
   MP_MAIL_HOST: ${MP_MAIL_HOST:?Set the IMAP and SMTP hostname}
+x-identity: &identity
+  MAILBOX_FORMAT: ${MAILBOX_FORMAT:?Set email or local}
+  MAILBOX_DOMAIN: ${MAILBOX_DOMAIN:-}
+  MAILBOX_DOMAIN_FORCED: "${MAILBOX_DOMAIN_FORCED-0}"
+  LOGIN_LC: "${LOGIN_LC-2}"
 services:
   roundcubedb:
     image: postgres:16-alpine
@@ -31,7 +36,7 @@ services:
       - wrapping_key
       - session_key
     environment:
-      <<: *hosts
+      <<: [*hosts, *identity]
       MP_ROLE: mp_web
       ROUNDCUBEMAIL_DB_TYPE: pgsql
       ROUNDCUBEMAIL_DB_HOST: roundcubedb
@@ -39,9 +44,6 @@ services:
       ROUNDCUBEMAIL_SKIN: elastic
       ROUNDCUBEMAIL_UPLOAD_MAX_FILESIZE: 200M
       ROUNDCUBEMAIL_COMPOSER_PLUGINS: ${PINNED_PLUGINS:?Supply reviewed package names with exact versions}
-      MAILBOX_FORMAT: ${MAILBOX_FORMAT:?Set email or local}
-      MAILBOX_DOMAIN: ${MAILBOX_DOMAIN:-}
-      LOGIN_LC: ${LOGIN_LC:-2}
     labels:
       com.centurylinklabs.watchtower.enable: "false"
     volumes:
@@ -73,12 +75,9 @@ services:
     working_dir: /usr/src/roundcubemail
     entrypoint: ["php","plugins/passkeys/bin/passkeys.php"]
     environment:
-      <<: *hosts
+      <<: [*hosts, *identity]
       MP_ROLE: mp_admin
       ROUNDCUBEMAIL_DB_HOST: roundcubedb
-      MAILBOX_FORMAT: ${MAILBOX_FORMAT:-email}
-      MAILBOX_DOMAIN: ${MAILBOX_DOMAIN:-}
-      LOGIN_LC: ${LOGIN_LC:-2}
       PASSKEYS_OPERATOR: ${PASSKEYS_OPERATOR:-}
   cleanup:
     image: mandatory-webmail:1.7.7

@@ -9,6 +9,34 @@ final readonly class Mailbox
 {
     private function __construct(public string $backend, public string $login) {}
 
+    /** Validate the original strings before PHP can coerce them to a valid mode. */
+    public static function fromEnvironment(): array
+    {
+        $case = getenv('LOGIN_LC');
+        $mode = getenv('MAILBOX_FORMAT');
+        $domain = getenv('MAILBOX_DOMAIN');
+        $forced = getenv('MAILBOX_DOMAIN_FORCED');
+        $case = $case === false ? '2' : $case;
+        $mode = $mode === false ? 'email' : $mode;
+        $domain = $domain === false ? '' : $domain;
+        $forced = $forced === false ? '0' : $forced;
+        if (!in_array($case, ['0','1','2'], true)) {
+            throw new InvalidArgumentException('LOGIN_LC must be 0, 1 or 2.');
+        }
+        if (!in_array($mode, ['local','email'], true)) {
+            throw new InvalidArgumentException('MAILBOX_FORMAT must be local or email.');
+        }
+        if ($domain !== '' && ($mode === 'local' || !filter_var('user@'.$domain, FILTER_VALIDATE_EMAIL)
+            || !filter_var($domain, FILTER_VALIDATE_DOMAIN, FILTER_FLAG_HOSTNAME))) {
+            throw new InvalidArgumentException('MAILBOX_DOMAIN requires email mode and a valid domain.');
+        }
+        if (!in_array($forced, ['0','1'], true) || ($forced === '1' && $domain === '')) {
+            throw new InvalidArgumentException('MAILBOX_DOMAIN_FORCED must be 0 or 1. For 1, set MAILBOX_DOMAIN.');
+        }
+        return ['passkeys_login_format'=>$mode, 'username_domain'=>$domain,
+            'username_domain_forced'=>$forced === '1', 'login_lc'=>(int)$case];
+    }
+
     /** Resolve a single fixed backend. Never pick the first host from a list. */
     public static function resolve(array $config, string $input): self
     {
@@ -41,6 +69,9 @@ final readonly class Mailbox
         if ($suffix === '' || !filter_var($local.'@'.$suffix, FILTER_VALIDATE_EMAIL)
             || (!empty($config['username_domain_forced']) && strcasecmp($suffix, $domain) !== 0)) {
             throw new InvalidArgumentException('Missing or conflicting mailbox domain');
+        }
+        if (!empty($config['username_domain_forced'])) {
+            $suffix = $domain;
         }
         return new self(strtolower($backend), $local.'@'.($case ? strtolower($suffix) : $suffix));
     }

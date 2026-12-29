@@ -7,8 +7,6 @@ return (require '/opt/mp-database.php') + [
     'imap_host'=>"ssl://{$mailHost}:993",
     'smtp_host'=>"tls://{$mailHost}:587",
     'origin'=>'https://webmail.localhost:8944',
-    'passkeys_login_format'=>getenv('MAILBOX_FORMAT') ?: 'email',
-    'username_domain'=>getenv('MAILBOX_DOMAIN') ?: '',
-    'login_lc'=>2, 'key'=>'/tls/server', 'session_key'=>'/tls/session',
+    'key'=>'/tls/server', 'session_key'=>'/tls/session',
     'plugins'=>['archive','zipdownload'],
 ];

@@ -8,6 +8,8 @@ This plugin requires a passkey to sign in to Roundcube webmail. Everyone needs a
 |---|---|
 | Enroll, sign in or manage passkeys | [User guide](docs/USERS.md) |
 | Issue an invitation or restore access | [Administrator instructions](docs/OPERATIONS.md#issue-an-invitation-or-reset-access) |
+| Check existing mailbox logins | [Read-only identity check](docs/OPERATIONS.md#check-stored-identities) |
+| Build or verify the plugin | [Release archive and manifest](docs/OPERATIONS.md#build-and-verify-the-plugin-archive) |
 | Test with simulated mail | [GreenMail lab](#test-with-greenmail) |
 | Try a real mailbox | [Manual pilot](#test-with-a-real-mailbox) |
 | Upgrade an existing passkey installation | [Database and permissions migration](docs/OPERATIONS.md#upgrade-an-existing-passkey-installation) |

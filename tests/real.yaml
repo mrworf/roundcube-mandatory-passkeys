@@ -15,8 +15,6 @@ services:
     image: mp-manual-web:latest
     environment:
       <<: *mail
-      MAILBOX_FORMAT: ${MAILBOX_FORMAT:-email}
-      MAILBOX_DOMAIN: ${MAILBOX_DOMAIN:-}
     volumes: !override
       - ./real.php:/etc/passkeys/settings.php:ro
       - ./manual/server:/tls/server:ro

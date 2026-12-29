@@ -49,6 +49,10 @@ A passkey can sync across devices. Deleting it in Roundcube revokes every copy f
 
 **If Alex loses the last key**, the administrator checks Alex’s identity and [issues a fresh invitation](OPERATIONS.md#issue-an-invitation-or-reset-access). This ends existing webmail access immediately and cancels earlier invitations and unfinished setup. Alex enrolls again with the current mailbox password. The same process works after a password change.
 
+### How the administrator selects the right account
+
+A reset uses the mail server and the exact login stored for the account. For example, a mail server may treat `Alex` and `alex` as the same person while the database keeps two distinct names. Webmail and the invitation command now read the same login rules and reject invalid settings. Administrators must [check existing logins](OPERATIONS.md#check-stored-identities) before changing those rules. The check reports mismatches without modifying records.
+
 ## Why choose this design?
 
 The site can keep its mail server and leave Roundcube’s own code unchanged. The plugin uses Roundcube’s built-in support for extensions. The table shows what would change if the site used a simpler option.
@@ -127,8 +131,14 @@ Separate [database roles](../deploy/roles.sql) serve webmail, issue invitations 
 
 The [audit log](../src/Audit.php) links changes and cleanup results by operation ID. It uses separate one-way references for the affected key and the approving key. Failed transactions get a separate logging attempt. Check service logs if the audit store is unavailable.
 
+The command and the worker can both pick up the same reset. Only the process that performed the cleanup knows how many sessions it removed. If the worker finishes first, the command gives the operator a reference for checking the audit event. Access still ends when the reset commits.
+
 The worker locks a job during cleanup. Redis keeps the removal count for one hour so a retry can report it after an interrupted database update. A restart or longer delay can make the count too low. This does not restore access.
 
 Runtime roles can append events and cannot edit past entries. [Database administrators](https://www.postgresql.org/docs/16/ddl-rowsecurity.html) can override those controls. Compare operator labels with independent access logs. Restrict access to IP addresses and operator IDs and set a [retention policy](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html).
 
 </details>
+
+## How to check the plugin release
+
+The [release check](OPERATIONS.md#build-and-verify-the-plugin-archive) compares the archive with the selected Git commit, the locked WebAuthn package metadata and the release manifest. It detects an old archive even when its own checksum is correct. Keep the manifest in a trusted location. This check does not authenticate the publisher or verify other Roundcube plugins.

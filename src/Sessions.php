@@ -96,7 +96,9 @@ final class Sessions
         }
     }
 
-    public static function drain(PDO $db, string $server, ?string $operation = null): int
+    // A batch counts work done here. For one operation, null means that the job
+    // was already gone. Only the worker's audit entry can supply its count.
+    public static function drain(PDO $db, string $server, ?string $operation = null): ?int
     {
         $total = 0;
         $cache = new Redis();
@@ -106,7 +108,7 @@ final class Sessions
         foreach ($jobs as $id) {
             $job = [];
             try {
-                $total += Audit::atomic($db, function (Audit $audit) use ($db,$cache,$server,$id,&$job,$operation) {
+                $count = Audit::atomic($db, function (Audit $audit) use ($db,$cache,$server,$id,&$job,$operation) {
                     $stmt = $db->prepare('SELECT account_id AS id,generation,operation_id,credential_ref
                         FROM mp_cleanup WHERE operation_id=? FOR UPDATE SKIP LOCKED');
                     $stmt->execute([$id]);
@@ -114,12 +116,13 @@ final class Sessions
                     if (!$job) {
                         // The worker may have claimed this specific synchronous job.
                         // Do not report it as completed until the row is actually gone.
+                        if ($operation === null) {
+                            return 0;
+                        }
                         $check = $db->prepare('SELECT 1 FROM mp_cleanup WHERE operation_id=?');
                         $check->execute([$id]);
-                        if ($check->fetchColumn() && $operation !== null) {
-                            throw new \RuntimeException('Cleanup in progress');
-                        }
-                        return 0;
+                        // An active worker is not a failed cleanup attempt.
+                        return $check->fetchColumn() ? false : null;
                     }
                     if (!$cache->isConnected()) {
                         Envelope::require($cache->connect($server,6379,2,null,0,2));
@@ -131,6 +134,14 @@ final class Sessions
                     Envelope::require($stmt->rowCount() === 1);
                     return $removed;
                 });
+                if ($count === false) {
+                    $failed = true;
+                    break;
+                }
+                if ($count === null) {
+                    return null;
+                }
+                $total += $count;
             } catch (\Throwable) {
                 Audit::failure($db,'cleanup','retry_required',$job,operation:$id,actor:'cleanup');
                 $failed = true;

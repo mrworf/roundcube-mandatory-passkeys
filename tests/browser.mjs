@@ -172,6 +172,19 @@ try {
     const cookies=await page.context().cookies();
     assert.ok(cookies.filter(c=>c.name.startsWith('roundcube')).every(c=>c.httpOnly && c.secure && c.sameSite==='Strict'));
     console.log('PASS registration alone denied, native cookies and passwordless login fields');
+    const preflight = ['web','php','plugins/passkeys/bin/passkeys.php','check-identities'];
+    assert.equal(compose(...preflight),'');
+    const previousGeneration = sql('SELECT sum(generation) FROM mp_account');
+    const changedPolicy = ['exec','-T','-e','MAILBOX_FORMAT=local', ...preflight];
+    assert.throws(() => stack(changedPolicy), error => error.status === 1
+        && error.stderr.includes('profile ') && error.stderr.includes('account ')
+        && !error.stderr.includes('lee@example.org'));
+    assert.throws(() => stack(['exec','-T','-e','LOGIN_LC=', ...preflight]),
+        error => error.status === 2 && !error.stdout.length);
+    assert.throws(() => stack(['run','--rm','-T','--no-deps','-e','LOGIN_LC=invalid','admin',
+        'enroll','lee@example.org']), error => error.status === 2 && !error.stdout.length);
+    assert.equal(sql('SELECT sum(generation) FROM mp_account'),previousGeneration);
+    console.log('PASS read-only identity preflight and rejection of invalid web and admin settings');
     const snapshot=compose('db','pg_dump','-U','postgres','-d','roundcube','--data-only','-t','mp_*');
     const logs=stack(['logs','web','gateway']).toString();
     assert.equal(sensitive.length,2);

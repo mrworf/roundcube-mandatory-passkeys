@@ -21,6 +21,7 @@ services:
         condition: service_healthy
     environment:
       PASSKEYS_CONFIG: /suite/tests/config.php
+      MAILBOX_DOMAIN: example.org
     volumes:
       - ../src:/suite/src:ro
       - ../bin:/suite/bin:ro

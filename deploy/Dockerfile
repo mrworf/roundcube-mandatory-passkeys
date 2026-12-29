@@ -2,7 +2,7 @@ FROM composer:2 AS build
 WORKDIR /extension
 COPY composer.* ./
 RUN composer install --ignore-platform-req=ext-pdo_pgsql --no-dev --no-interaction --no-plugins --no-scripts
-COPY bin bin
+COPY bin/passkeys.php bin/
 COPY localization localization
 COPY src src
 COPY passkeys.php client.js style.css ./

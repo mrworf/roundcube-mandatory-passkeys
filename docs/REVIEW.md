@@ -6,9 +6,21 @@ Read the [security review of revision 93499da](SECURITY-REVIEW.md) for the origi
 
 The tested flows showed no unauthorized mailbox access. The tests cannot establish how the system behaves on a compromised host.
 
+## Follow-up on revision e9ccd4c
+
+The [second review](SECURITY-REVIEW-e9ccd4c.md) identified three items for the mandatory passkey plugin. On 29 December 2026 the updated implementation passed 71 database and service checks, 3 migration and permission checks, 46 GreenMail browser checks and 10 release checks. The lab used disposable accounts and storage. The review and earlier results below describe their original revisions.
+
+| Finding | Result for the plugin | What we verified |
+|---|---|---|
+| SEC-05 | Resolved | The [cleanup tests](../tests/cleanup.php) distinguish an empty reset from a worker that finishes first. A job held by another worker remains pending without recording a false failure. The audit event retains the worker’s count. |
+| SEC-06 | Resolved for the passkey archive | The [release tests](../tests/release.py) accepted the matching archive and rejected a dirty build, a stale revision, missing or altered files, changed dependency versions or references, and incorrect checksums or manifests. The old local archive was set aside. Site plugin management is outside this release check. |
+| SEC-07 | Resolved for configuration validation | The [identity tests](../tests/identity.php) cover both login formats, each supported case setting and forced domains. GreenMail checks covered the read-only command, incompatible mappings, rejected web and administrator settings, and unchanged account generations. |
+
+**Keep the release in the pilot.** Before rollout, [check stored identities](OPERATIONS.md#check-stored-identities) on a copy of the site and confirm that the mail server treats each login as intended. A read-only database comparison cannot determine which aliases the server accepts. The changes require no new database permissions or schema update on version 2.
+
 ## Hardening follow-up
 
-**Keep the release in the pilot.** All five findings now have fixes that passed local tests. Production checks and independent review remain open.
+The original five findings received the changes below. The newer review above covers a remaining case in SEC-05.
 
 | Finding | What changed | What we verified |
 |---|---|---|

@@ -1,4 +1,9 @@
 name: mp-greenmail
+x-identity: &identity
+  MAILBOX_FORMAT: ${MAILBOX_FORMAT-email}
+  MAILBOX_DOMAIN: ${MAILBOX_DOMAIN:-}
+  MAILBOX_DOMAIN_FORCED: "${MAILBOX_DOMAIN_FORCED-0}"
+  LOGIN_LC: "${LOGIN_LC-2}"
 services:
   db:
     image: postgres:16-alpine
@@ -26,6 +31,7 @@ services:
       cache: {condition: service_started}
       mail: {condition: service_started}
     environment:
+      <<: *identity
       MP_ROLE: mp_web
       ROUNDCUBEMAIL_DB_TYPE: pgsql
       ROUNDCUBEMAIL_DB_HOST: db
@@ -57,11 +63,9 @@ services:
     working_dir: /usr/src/roundcubemail
     entrypoint: ["php","plugins/passkeys/bin/passkeys.php"]
     environment:
+      <<: *identity
       MP_ROLE: mp_admin
       ROUNDCUBEMAIL_DB_HOST: db
-      MAILBOX_FORMAT: ${MAILBOX_FORMAT:-email}
-      MAILBOX_DOMAIN: ${MAILBOX_DOMAIN:-}
-      LOGIN_LC: ${LOGIN_LC:-2}
       PASSKEYS_OPERATOR: ${PASSKEYS_OPERATOR:-}
   cleanup:
     image: mp-greenmail-web:latest

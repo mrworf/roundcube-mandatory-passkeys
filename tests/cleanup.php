@@ -41,3 +41,29 @@ check($db->query("SELECT count(*) FROM mp_audit WHERE event='cleanup' AND outcom
     'successful cleanup logged exactly once');
 check($db->query("SELECT count(*) FROM mp_audit WHERE event='issue' AND outcome='failure' AND reason='transaction_failed'")->fetchColumn()===1,
     'failed reset logged independently of rollback');
+
+// A reset and a worker can both be scheduled after the issuing transaction commits.
+$reset = $store->issue($alice, 'tester');
+$operation = $reset['operation'];
+$db->beginTransaction();
+$db->query('SELECT * FROM mp_cleanup FOR UPDATE');
+try {
+    Sessions::drain($queueDb,'cache',$operation);
+    throw new LogicException('Claimed reset should still be pending');
+} catch (RuntimeException $error) {
+    check($error->getMessage() === 'Session cleanup pending', 'claimed reset remains pending');
+} finally {
+    $db->rollBack();
+}
+$failures = $db->prepare("SELECT count(*) FROM mp_audit WHERE operation_id=? AND outcome='failure'");
+$failures->execute([$operation]);
+check($failures->fetchColumn() === 0, 'a worker claim is not recorded as a failed cleanup');
+check(Sessions::drain($queueDb,'cache') === 1 && !$redis->exists('fixtureB'),
+    'worker removes a session from the previous generation');
+check(Sessions::drain($db,'cache',$operation) === null, 'worker-first reset has no local count');
+$completed = $db->prepare("SELECT removed_sessions FROM mp_audit
+    WHERE operation_id=? AND event='cleanup' AND outcome='success'");
+$completed->execute([$operation]);
+check($completed->fetchAll(PDO::FETCH_COLUMN) === [1], 'worker count remains authoritative');
+$empty = $store->issue($alice,'tester');
+check(Sessions::drain($db,'cache',$empty['operation']) === 0, 'empty reset reports a measured zero');
