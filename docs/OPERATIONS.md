@@ -1,8 +1,10 @@
 # Run and recover Roundcube with mandatory passkeys
 
-Use this guide to [issue an invitation](#issue-an-invitation-or-reset-access), [prepare a test copy](#prepare-a-test-copy), [switch an existing site](#switch-the-site-to-passkeys) or [recover from a failed release](#recover-from-a-failed-release).
+Use the [Compose configuration](../deploy/compose.yaml) to require passkeys on a Roundcube 1.7.7 site with Apache, PostgreSQL 16, Redis and an HTTPS proxy. Keep the gateway in front of Roundcube so a missing plugin cannot leave password sign-in available.
 
-The [Compose configuration](../deploy/compose.yaml) targets the existing Apache and PostgreSQL 16 installation. It has yet to run in production. Complete the [review checklist](REVIEW.md#before-production) before you admit users.
+- **First installation** — [Prepare a copy of your site](#prepare-a-test-copy), [check your setup](REVIEW.md#site-checklist) and [switch the site to passkeys](#switch-the-site-to-passkeys).
+- **Existing installation** — [Update the plugin](#update-the-plugin-with-the-current-schema) or [upgrade the original schema](#upgrade-an-existing-passkey-installation).
+- **Day-to-day administration** — [Issue an invitation or reset access](#issue-an-invitation-or-reset-access), [monitor cleanup](#monitor-cleanup-and-audit-events) or [recover from a failed release](#recover-from-a-failed-release).
 
 ## Issue an invitation or reset access
 
@@ -191,7 +193,7 @@ docker compose build web
 3. **Clear previous sessions.** For PostgreSQL sessions, clear only the verified Roundcube session table. Invalidate any old Redis session namespaces. Start the private Redis service empty with persistence off. Exclude sessions, request bodies and intermediate key data from backups and diagnostic captures. Apply existing retention rules to historical snapshots.
 4. **Start the application.** Run `docker compose up -d web cleanup gateway`. Keep public traffic blocked. Check the effective configuration and [stored identities](#check-stored-identities). The gateway checks readiness before forwarding requests. Confirm it denies access if the plugin or a required service is missing.
 5. **Test with a dedicated mailbox.** Check that a correct password alone cannot sign in. Test enrollment, spare keys, sending mail, attachments, polling, saved drafts, client IP reporting, network changes, reset and recovery. Compare the Roundcube user ID, preferences, identities, folders and address books with the original profile. Inspect logs at each proxy and service.
-6. **Open access after approval.** Send individual invitations through a separate trusted channel. Monitor HTTP denials, gateway checks, authentication failures, `mp_audit` events and the age and number of pending `mp_cleanup` jobs. Investigate persistent errors or a growing queue.
+6. **Open access once the [site checks](REVIEW.md#site-checklist) pass.** Send individual invitations through a separate trusted channel. Monitor HTTP denials, gateway checks, authentication failures, `mp_audit` events and the age and number of pending `mp_cleanup` jobs. Investigate persistent errors or a growing queue.
 
 ## Recover from a failed release
 

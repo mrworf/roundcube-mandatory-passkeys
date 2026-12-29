@@ -1,4 +1,8 @@
-# Security review of Mandatory Passkeys for Roundcube
+# Archived security review of revision e9ccd4c
+
+The recommendation below applies to the revision reviewed on 29 December 2026. See the [follow-up and current test results](REVIEW.md#follow-up-on-revision-e9ccd4c) for the fixes in `025c4a5`.
+
+## Original recommendation
 
 **Keep this revision in the pilot. Do not distribute the existing local archive as this release.** It has a matching checksum but contains older plugin files. Build a fresh release from the reviewed revision and verify the exact plugin set before rollout.
 

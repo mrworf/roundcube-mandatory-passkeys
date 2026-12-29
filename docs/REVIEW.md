@@ -1,10 +1,8 @@
 # Security review and test results
 
-Read the [security review of revision 93499da](SECURITY-REVIEW.md) for the original findings. The [security guide](SECURITY.md) explains how the current design addresses them and what risks remain.
+**The plugin is available for use with Roundcube 1.7.7.** All 130 checks passed for revision `025c4a5`. These checks cover the plugin, its release archive and a simulated mail service. Use the [site checklist](#site-checklist) to verify your own configuration.
 
-**An independent security review and production rollout are still pending.** Developers reviewed the PHP, JavaScript, PostgreSQL schema, Docker configuration and proxy configuration on 29 December 2026 UTC. The review used the working tree based on commit `58957dffcc31760d89053996d753ec634e44d131`. Later browser tests cover additional changes.
-
-The tested flows showed no unauthorized mailbox access. The tests cannot establish how the system behaves on a compromised host.
+The project has undergone code review and automated testing. It has not had an independent security audit. The [security guide](SECURITY.md) explains which systems must remain trustworthy and what happens if a component fails.
 
 ## Follow-up on revision e9ccd4c
 
@@ -16,11 +14,11 @@ The [second review](SECURITY-REVIEW-e9ccd4c.md) identified three items for the m
 | SEC-06 | Resolved for the passkey archive | The [release tests](../tests/release.py) accepted the matching archive and rejected a dirty build, a stale revision, missing or altered files, changed dependency versions or references, and incorrect checksums or manifests. The old local archive was set aside. Site plugin management is outside this release check. |
 | SEC-07 | Resolved for configuration validation | The [identity tests](../tests/identity.php) cover both login formats, each supported case setting and forced domains. GreenMail checks covered the read-only command, incompatible mappings, rejected web and administrator settings, and unchanged account generations. |
 
-**Keep the release in the pilot.** Before rollout, [check stored identities](OPERATIONS.md#check-stored-identities) on a copy of the site and confirm that the mail server treats each login as intended. A read-only database comparison cannot determine which aliases the server accepts. The changes require no new database permissions or schema update on version 2.
+Before switching an existing site, [check stored identities](OPERATIONS.md#check-stored-identities) on a copy of the site and confirm that the mail server treats each login as intended. A read-only database comparison cannot determine which aliases the server accepts. The changes require no new database permissions or schema update on version 2.
 
 ## Hardening follow-up
 
-The original five findings received the changes below. The newer review above covers a remaining case in SEC-05.
+The [original review](SECURITY-REVIEW.md) covered revision `93499da`. Developers checked the following fixes in a working tree based on `58957df`. The [follow-up](#follow-up-on-revision-e9ccd4c) covers the additional cleanup reporting fix for SEC-05.
 
 | Finding | What changed | What we verified |
 |---|---|---|
@@ -34,7 +32,7 @@ The run passed 40 database and service checks, 3 migration and permission checks
 
 The [two-tab tests](../tests/browser.mjs) used two Settings pages in one Chromium session. Both used the first page’s virtual passkey device. We paused requests before verification and again before saving. A canceled prompt and a mismatched response left the other tab’s request usable. Both tabs could finish their own changes. We shortened the Redis expiry in the test after checking the 30-second limit.
 
-We also updated the local pilot without replacing its database or session store. We checked the gateway, worker, role setup and existing enrollment record. This check did not sign in to a live mailbox or send mail.
+We also updated the local test installation without replacing its database or session store. We checked the gateway, worker, role setup and existing enrollment record. This check did not sign in to a live mailbox or send mail.
 
 ## What the earlier review covered
 
@@ -54,7 +52,7 @@ The assets at risk include invitation codes, encryption keys, mailbox passwords,
 
 ## Reproduce the checks
 
-Follow the [GreenMail setup](../README.md#test-with-greenmail) and run `./tests/all.sh` from the repository root. The suite uses two test mailboxes, PHP, PostgreSQL, GreenMail and Chromium with virtual passkey devices.
+Follow the [GreenMail setup](../README.md#test-with-greenmail) and run `./tests/all.sh` from the repository root. The suite uses two test mailboxes, PHP, PostgreSQL, GreenMail and Chromium with virtual passkey devices. Run the [archive checks](OPERATIONS.md#build-and-verify-the-plugin-archive) separately to verify a packaged release.
 
 | Script | What it checks |
 |---|---|
@@ -67,14 +65,20 @@ Follow the [GreenMail setup](../README.md#test-with-greenmail) and run `./tests/
 - **Initial review** — 34 database, encryption and help checks passed. The upstream 1.7.6 and 1.7.7 PostgreSQL schema files matched. A sample user kept the same ID and preferences after schema installation and repeated invitations. This test covers schema compatibility only.
 - **Initial browser run** — 23 checks passed on Roundcube 1.7.7. They covered Settings navigation, SMTP submission, IMAP attachment downloads, draft recovery, spare keys, deletion, changed passwords and IP addresses, missing keys, Redis failure and cleanup retries.
 - **Passkey provider follow-up** — 27 checks passed. The earlier build stopped before registration when a simulated provider returned a plain array of bytes. The updated client handled that response during creation and verification, rejected invalid bytes and requested a second prompt when creation returned no PRF result. The tests also checked autofill hints.
-- **Button update at `507f580`** — 33 browser checks passed. They included wizard navigation, clearing sensitive fields, replacement invitations, guided key management and automatic sign-out after deleting the current key. The user also reported successful enrollment in the manual pilot. Chromium simulations do not cover every Firefox and 1Password configuration.
+- **Button update at `507f580`** — 33 browser checks passed. They included wizard navigation, clearing sensitive fields, replacement invitations, guided key management and automatic sign-out after deleting the current key. A user also confirmed successful enrollment with Firefox and 1Password on the local test site. Chromium simulations do not cover every Firefox and 1Password configuration.
 - **Deployment templates** — The Nginx template passed `nginx -t` with a test proxy address. The production Compose file passed `docker compose config` with placeholder values.
 
-## Before production
+<a id="before-production"></a>
 
-- [ ] Ask an independent reviewer to assess the encryption layers, browser trust assumptions, sign-in and replay controls, concurrent requests, session expiry and revocation.
+## Site checklist
+
+Use a dedicated mailbox to check the configuration you plan to deploy. Repeat these checks when you change the webmail image, login rules or proxy.
+
 - [ ] Verify the exact plugin versions and load order. Check each plugin’s behavior even when the gateway reports that the site is ready.
 - [ ] Check login mappings against existing profiles. Rehearse upgrades, backup restoration and resets on an isolated copy.
 - [ ] Verify forwarding headers, direct access restrictions, client certificate policy, secret permissions, logging and backup controls at the actual site.
 - [ ] Test supported desktop and mobile devices, including Firefox with 1Password. Check enrollment, spare keys, recovery and saved drafts across session expiry.
-- [ ] Repeat the [deployment checks](OPERATIONS.md#switch-the-site-to-passkeys) with the exact release. The current package supports Roundcube 1.7.7 only.
+- [ ] Confirm that password-only sign-in fails, that the gateway blocks access if the plugin is missing and that a reset ends existing sessions.
+- [ ] Check Redis capacity under the expected workload and confirm that you receive [cleanup and capacity warnings](OPERATIONS.md#monitor-cleanup-and-audit-events).
+
+If your organization requires an independent assessment, ask the reviewer to cover password storage, browser trust, sign-in, concurrent requests, session expiry and revocation.

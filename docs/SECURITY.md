@@ -96,7 +96,7 @@ If both tabs try to rename **Laptop**, the first saved change wins. The other ta
 
 ## Implementation details for reviewers
 
-See the [test results and remaining deployment checks](REVIEW.md#hardening-follow-up). This build supports Roundcube 1.7.7. Independent security review and production checks are still pending.
+The plugin supports Roundcube 1.7.7. The [review record](REVIEW.md) describes the controls checked in the project and the fixes verified by automated tests. Use the [site checklist](REVIEW.md#site-checklist) to check your own deployment.
 
 <details>
 <summary>How the server checks identity and approval</summary>
