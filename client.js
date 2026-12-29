@@ -189,6 +189,124 @@
         });
     }
 
+    function setupAddPasskey(open) {
+        const panel = element('add');
+        const overview = element('overview');
+        const heading = element('add-heading');
+        const guide = element('add-guide');
+        const name = element('add-name');
+        const next = element('add-next');
+        const cancel = element('add-cancel');
+        const steps = panel.querySelectorAll('li');
+        let stage, pending, timer;
+
+        function render(index, title, instructions, action) {
+            stage = index;
+            steps.forEach((item, i) => {
+                item.classList.toggle('mp-done', i < stage);
+                if (i === stage) item.setAttribute('aria-current','step');
+                else item.removeAttribute('aria-current');
+            });
+            heading.textContent = title;
+            guide.textContent = instructions;
+            element('add-label').hidden = stage !== 1;
+            next.textContent = action;
+            cancel.hidden = stage === 3;
+            progress('');
+            heading.focus();
+        }
+
+        function start() {
+            clearTimeout(timer);
+            pending = null;
+            render(0, 'Verify an existing passkey',
+                'Choose a passkey you already use for this mailbox. This confirms it’s you. You’ll stay signed in, then name, save and test your new passkey.',
+                'Verify existing passkey');
+        }
+
+        function expire() {
+            const saved = stage === 2;
+            start();
+            show(saved
+                ? 'Verification expired. The new passkey is inactive. Remove the unfinished entry from your passkey manager before starting again.'
+                : 'Setup expired. Verify your existing passkey again to continue.', true);
+        }
+
+        function waitForNext(result) {
+            pending = result;
+            timer = setTimeout(expire, Math.min(result.options.timeout || 120000, 120000));
+        }
+
+        open.onclick = () => {
+            overview.hidden = true;
+            panel.hidden = false;
+            name.value = '';
+            start();
+        };
+        cancel.onclick = () => {
+            clearTimeout(timer);
+            pending = null;
+            panel.hidden = true;
+            overview.hidden = false;
+            progress('');
+            if (stage === 2) show('Setup canceled. The new passkey is inactive. You can remove it from your passkey manager.');
+            open.focus();
+        };
+        name.oninput = () => name.setCustomValidity('');
+        name.onkeydown = event => {
+            if (event.key === 'Enter' && !event.isComposing) {
+                event.preventDefault();
+                next.click();
+            }
+        };
+        next.onclick = async () => {
+            if (stage === 3) return location.reload();
+            const label = name.value.trim();
+            if (stage === 1) {
+                name.setCustomValidity(label ? '' : 'Enter a name for this passkey.');
+                if (!name.reportValidity()) return;
+            }
+            clearTimeout(timer);
+            next.disabled = cancel.disabled = name.disabled = true;
+            try {
+                if (stage === 0) {
+                    progress('Preparing to verify your existing passkey…');
+                    const {options} = await request('challenge', {intent:'add'});
+                    const inner = await prove(options, progress);
+                    waitForNext(await request('manage', {inner}));
+                    render(1, 'Where will you save your new passkey?',
+                        'Give it a name you’ll recognize. Within two minutes, select Create new passkey and choose another device, security key or password manager. You may be asked to confirm twice.',
+                        'Create new passkey');
+                } else if (stage === 1) {
+                    progress('Save the new passkey when prompted…');
+                    const confirmation = await create(pending, label);
+                    waitForNext(confirmation);
+                    render(2, 'Test your new passkey',
+                        '“' + label + '” is saved. Within two minutes, choose the new passkey and approve the request for ' + location.hostname + ' to activate it. Your existing passkeys will keep working.',
+                        'Verify new passkey');
+                } else {
+                    const inner = await prove(pending.options, progress);
+                    pending = null;
+                    progress('Activating your new passkey…');
+                    await request('manage', {inner});
+                    render(3, 'Passkey added', 'You can now use “' + label + '” to sign in to this mailbox.', 'Back to passkeys');
+                }
+            } catch (error) {
+                const failed = stage;
+                start();
+                let reason = error.name === 'NotAllowedError' ? 'The prompt was canceled or timed out.'
+                    : error.message === 'PRF' ? 'This passkey did not return usable PRF data.'
+                    : error.name === 'InvalidStateError' ? 'This provider already has a key for this mailbox. Choose another device or provider.'
+                    : 'Could not finish this step.';
+                if (failed === 2) reason += ' Check your passkey list before trying again.';
+                show(reason, true);
+            } finally {
+                next.disabled = cancel.disabled = name.disabled = false;
+                if (stage === 1) name.focus();
+            }
+        };
+    }
+
     document.addEventListener('DOMContentLoaded', () => {
         if (element('sign')) {
             attach(element('sign'), async () => {
@@ -232,18 +350,16 @@
         }
         const format = new Intl.DateTimeFormat(undefined, {dateStyle:'medium',timeStyle:'medium'});
         document.querySelectorAll('.mp-list time').forEach(t => t.textContent = format.format(new Date(t.dateTime)));
-        document.querySelectorAll('.mp-list [data-op]').forEach(button => attach(button, async () => {
+        const add = document.querySelector('.mp-list [data-op="add"]');
+        if (add) setupAddPasskey(add);
+        document.querySelectorAll('.mp-list tr [data-op]').forEach(button => attach(button, async () => {
             const intent = button.dataset.op;
             const target = button.closest('tr')?.dataset.key || '';
             const name = intent==='delete' ? '' : prompt('Passkey name')?.trim();
             element('status').textContent = '';
             if (intent==='delete' ? !confirm('Remove this passkey and end its sessions?') : !name) return;
             const {options} = await request('challenge', {intent,target});
-            const result = await request('manage', {inner:await prove(options),name});
-            if (intent==='add') {
-                const confirmation = await create(result,name);
-                await request('manage',{inner:await prove(confirmation.options)});
-            }
+            await request('manage', {inner:await prove(options),name});
             if (intent==='delete' && button.closest('tr').querySelector('small')) window.top.location.href = './';
             else location.reload();
         }));

@@ -33,3 +33,16 @@
 @media (prefers-reduced-motion:reduce) {
     .mp .mp-busy::before { animation:none; }
 }
+
+#mp-add { max-width:34rem; margin:1rem auto; overflow-wrap:anywhere; }
+#mp-add h2 { font-size:1.55rem; }
+#mp-add ol { display:flex; padding:0; gap:.5rem; margin:1.5rem 0; list-style:none; }
+#mp-add li { flex:1; border-top:.25rem solid #89959c66; padding-top:.45rem; font-size:.9rem; }
+#mp-add li[aria-current] { border-color:#0086ac; font-weight:700; }
+#mp-add li.mp-done { border-color:#29916a; }
+#mp-add li.mp-done::before { content:"✓ "; }
+#mp-add h3 { font-size:1.2rem; margin-bottom:.5rem; }
+#mp-add-label label { margin-bottom:.25rem; font-weight:600; }
+#mp-add .mp-actions { display:flex; align-items:center; flex-wrap:wrap; gap:.5rem; margin-top:1.25rem; }
+#mp-add button { margin:0; white-space:normal; }
+#mp-add:not([hidden]) ~ #mp-status, #mp-add:not([hidden]) ~ #mp-help { max-width:34rem; margin:1rem auto; }

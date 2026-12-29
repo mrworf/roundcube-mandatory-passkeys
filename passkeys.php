@@ -251,7 +251,7 @@ final class passkeys extends rcube_plugin
     {
         $ref = $_SESSION['mp'];
         $rows = $this->service->listing($ref);
-        $html = '<section class="mp mp-list"><h2>Your passkeys</h2><table class="table"><thead><tr>
+        $html = '<section class="mp mp-list"><div id="mp-overview"><h2>Your passkeys</h2><table class="table"><thead><tr>
             <th>Name</th><th>Created</th><th>Last used</th><th>IP address</th><th>Actions</th></tr></thead><tbody>';
         foreach ($rows as $key) {
             $id = htmlspecialchars($key['credential_id']);
@@ -264,7 +264,31 @@ final class passkeys extends rcube_plugin
                 <button data-op="rename">Rename</button> <button data-op="delete"'.
                 (count($rows)===1 ? ' disabled title="Keep at least one verified passkey"' : '').'>Delete</button></td></tr>';
         }
-        return $html.'</tbody></table><button class="btn btn-primary" data-op="add">Add passkey</button>
-            <div role="status" aria-live="polite" id="mp-status"></div>'.$this->help().'</section>';
+        $html .= <<<'HTML'
+        </tbody></table>
+        <button type="button" class="btn btn-primary" data-op="add">Add passkey</button>
+        </div>
+        <section id="mp-add" aria-labelledby="mp-add-title" hidden>
+          <h2 id="mp-add-title">Add a passkey</h2>
+          <ol aria-label="Setup progress">
+            <li>Verify existing</li>
+            <li>Create new</li>
+            <li>Confirm new</li>
+          </ol>
+          <h3 id="mp-add-heading" tabindex="-1" aria-describedby="mp-add-guide"></h3>
+          <p id="mp-add-guide"></p>
+          <div id="mp-add-label" hidden>
+            <label for="mp-add-name">Passkey name</label>
+            <input class="form-control" id="mp-add-name" data-1p-ignore autocomplete="off"
+                   maxlength="128" placeholder="For example, Backup security key" required>
+          </div>
+          <div class="mp-actions">
+            <button type="button" id="mp-add-next" class="btn btn-primary"></button>
+            <button type="button" id="mp-add-cancel" class="btn btn-link">Cancel</button>
+          </div>
+        </section>
+        <div role="status" aria-live="polite" id="mp-status"></div>
+        HTML;
+        return $html.$this->help().'</section>';
     }
 }

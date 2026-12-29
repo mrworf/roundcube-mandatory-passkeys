@@ -12,7 +12,13 @@ If your browser closes, registration fails after password verification, or you l
 
 ## Keep a spare
 
-Go to **Settings → Passkeys**. Add another passkey on a separate authenticator. Verify with an existing key first, create the new one, then confirm the new one. Test your spare before relying on it.
+Go to **Settings → Passkeys → Add passkey**.
+
+1. **Verify existing passkey** confirms your identity. Choose a key you already use. You stay signed in.
+2. Name your spare and select **Create new passkey**. Choose a separate device, security key or password manager.
+3. Select **Verify new passkey** and use the key you just saved. Wait for **Passkey added**, then return to your list.
+
+Start each new prompt within two minutes. A key saved to your device cannot sign you in until you finish verification.
 
 The list shows creation and last successful use in your browser’s time zone. Successful management verifications also count as use. The IP can be a shared network address. The current-session marker identifies the key used at sign-in.
 
