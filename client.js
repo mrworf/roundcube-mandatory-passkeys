@@ -13,6 +13,7 @@
             method: 'POST', cache: 'no-store', redirect: 'error',
             body: new URLSearchParams({...fields, _token: rcmail.env.request_token})
         });
+        if (response.status === 409) throw Error('Operation conflict');
         if (!response.ok) throw Error('Request rejected: ' + step);
         if (response.status !== 204) return response.json();
     }
@@ -41,7 +42,7 @@
         }
     }
 
-    async function prove(options, report) {
+    async function prove({options, operation}, report) {
         const publicKey = PublicKeyCredential.parseRequestOptionsFromJSON(options);
         publicKey.extensions = prf;
         report?.('Waiting for your passkey…');
@@ -50,17 +51,17 @@
         const key = await outerKey(assertion, 'decrypt');
         const {clientDataJSON, authenticatorData, signature, userHandle} = assertion.response;
         const result = await request('assert', {
-            credential: assertion.id, client: encode(clientDataJSON), data: encode(authenticatorData),
+            operation, credential: assertion.id, client: encode(clientDataJSON), data: encode(authenticatorData),
             signature: encode(signature), handle: userHandle ? encode(userHandle) : ''
         });
         const wrapped = decode(result.wrapped);
         const inner = await crypto.subtle.decrypt({
             name: 'AES-GCM', iv: wrapped.slice(0,12), additionalData: text(result.binding + '/' + assertion.id)
         }, key, wrapped.slice(12));
-        return encode(inner);
+        return {inner:encode(inner), operation, approval:result.approval};
     }
 
-    async function create({options, binding, inner}, name) {
+    async function create({options, binding, inner, operation}, name) {
         const publicKey = PublicKeyCredential.parseCreationOptionsFromJSON(options);
         publicKey.extensions = prf;
         const credential = await navigator.credentials.create({publicKey});
@@ -81,15 +82,16 @@
             name: 'AES-GCM', iv, additionalData: text(binding + '/' + credential.id)
         }, key, decode(inner));
         const wrapped = encode([...iv, ...new Uint8Array(ciphertext)]);
-        return request('register', {name, wrapped, credential: credential.id,
+        const confirmation = await request('register', {operation, name, wrapped, credential: credential.id,
             client: encode(credential.response.clientDataJSON), attestation: encode(credential.response.attestationObject)});
+        return {...confirmation, target:credential.id, name};
     }
 
-    function signIn(inner) {
+    function signIn(proof) {
         const form = document.createElement('form');
         form.method = 'post';
         form.action = './?_task=login&_action=login';
-        for (const [name,value] of Object.entries({inner, _token: rcmail.env.request_token})) {
+        for (const [name,value] of Object.entries({...proof, _token: rcmail.env.request_token})) {
             form.append(Object.assign(document.createElement('input'), {type:'hidden',name,value}));
         }
         document.body.append(form);
@@ -252,7 +254,7 @@
         const rows = [...overview.querySelectorAll('tr[data-key]')];
         const keyName = row => row.querySelector('.mp-key-name').textContent;
         let opener, intent, target, original, current, blocked;
-        let stage, pending, timer;
+        let stage, pending, timer, reviewed;
 
         function configure(title, labels) {
             element('flow-title').textContent = title;
@@ -297,6 +299,7 @@
         }
 
         function open(button) {
+            reviewed = null;
             opener = button;
             intent = button.dataset.op;
             blocked = intent === 'delete' && rows.length === 1;
@@ -333,6 +336,7 @@
         overview.querySelectorAll('[data-op]').forEach(button => button.onclick = () => open(button));
 
         function reviewChange(label) {
+            reviewed = {intent, target:target.dataset.key, original, name:intent === 'rename' ? label : ''};
             if (intent === 'rename') {
                 render(1, 'Rename “' + original + '” to “' + label + '”?',
                     'Approve the request with any passkey for this mailbox to save the new name.', 'Verify and rename');
@@ -343,14 +347,13 @@
             }
         }
 
-        async function applyChange(label) {
+        async function applyChange(change) {
             progress('Preparing to verify your passkey…');
-            const {options} = await request('challenge', {intent, target:target.dataset.key});
-            const inner = await prove(options, progress);
+            const proof = await prove(await request('challenge', change), progress);
             progress(intent === 'delete' ? 'Deleting passkey…' : 'Saving the new name…');
-            const result = await request('manage', {inner, name:label});
+            const result = await request('manage', {...change, ...proof});
             if (intent === 'rename') {
-                render(2, 'Passkey renamed', '“' + original + '” is now called “' + label + '”.', 'Back to passkeys');
+                render(2, 'Passkey renamed', '“' + original + '” is now called “' + change.name + '”.', 'Back to passkeys');
             } else if (result.signedOut || current) {
                 window.top.location.href = './';
             } else {
@@ -361,7 +364,7 @@
 
         cancel.onclick = () => {
             clearTimeout(timer);
-            pending = null;
+            pending = reviewed = null;
             panel.hidden = true;
             overview.hidden = false;
             progress('');
@@ -388,12 +391,11 @@
             clearTimeout(timer);
             next.disabled = cancel.disabled = name.disabled = true;
             try {
-                if (intent !== 'add') return await applyChange(label);
+                if (intent !== 'add') return await applyChange(reviewed);
                 if (stage === 0) {
                     progress('Preparing to verify your existing passkey…');
-                    const {options} = await request('challenge', {intent:'add'});
-                    const inner = await prove(options, progress);
-                    waitForNext(await request('manage', {inner}));
+                    const proof = await prove(await request('challenge', {intent:'add'}), progress);
+                    waitForNext(await request('manage', {intent:'add', ...proof}));
                     render(1, 'Where will you save your new passkey?',
                         'Give it a name you’ll recognize. Within two minutes, select Create new passkey and choose another device, security key or password manager. You may be asked to confirm twice.',
                         'Create new passkey');
@@ -405,13 +407,21 @@
                         '“' + label + '” is saved. Within two minutes, choose the new passkey and approve the request for ' + location.hostname + ' to activate it. Your existing passkeys will keep working.',
                         'Verify new passkey');
                 } else {
-                    const inner = await prove(pending.options, progress);
+                    const proof = await prove(pending, progress);
+                    const {target, name} = pending;
                     pending = null;
                     progress('Activating your new passkey…');
-                    await request('manage', {inner});
-                    render(3, 'Passkey added', 'You can now use “' + label + '” to sign in to this mailbox.', 'Back to passkeys');
+                    await request('manage', {intent:'activate', target, name, ...proof});
+                    render(3, 'Passkey added', 'You can now use “' + name + '” to sign in to this mailbox.', 'Back to passkeys');
                 }
             } catch (error) {
+                if (error.message === 'Operation conflict') {
+                    pending = reviewed = null;
+                    render(list.childElementCount, 'Check your passkey list',
+                        'This request expired, was already used, or no longer matches your passkeys. Review the list before trying again.',
+                        'Back to passkeys');
+                    return;
+                }
                 const failed = stage;
                 if (intent === 'add') start();
                 else progress('');
@@ -433,10 +443,9 @@
             attach(element('sign'), async () => {
                 loginScreen(true);
                 progress('Starting sign-in…');
-                const {options} = await request('challenge');
-                const inner = await prove(options, progress);
+                const proof = await prove(await request('challenge'), progress);
                 progress('Opening your mailbox…');
-                signIn(inner);
+                signIn(proof);
             });
             setupEnrollment();
             attach(element('enroll'), async () => {
@@ -455,11 +464,11 @@
                 const setup = await pending;
                 element('enroll').dataset.redeemed = 'yes';
                 progress('Follow the prompt to save your passkey. You’ll sign in with it next.');
-                const {options} = await create(setup, name);
-                await confirmSignIn(options);
-                const inner = await prove(options, progress);
+                const confirmation = await create(setup, name);
+                await confirmSignIn(confirmation.options);
+                const proof = await prove(confirmation, progress);
                 progress('Opening your mailbox…');
-                signIn(inner);
+                signIn(proof);
             });
             return;
         }

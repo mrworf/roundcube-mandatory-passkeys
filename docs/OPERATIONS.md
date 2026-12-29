@@ -108,6 +108,10 @@ For a new installation, run `openssl rand -hex 32` separately for each key. Stor
 - Of the services in this stack, only the gateway joins `common_network`. Only the trusted proxy should reach it. Block direct access to Apache, including old routes. Recreate the gateway when Apache’s IP changes.
 - Test header handling and access restrictions through the actual proxy. Verify IMAP over TLS on port 993 and SMTP with STARTTLS on port 587 at the configured mail host. The configuration assumes neither service requires a client certificate.
 
+## Update the approval flow
+
+If you already use the version 2 schema, this change needs no database migration or new invitations. Deploy the updated server and browser files together. Clear any cached copy of `client.js` at the proxy. Ask users to finish setup before the update and reload open webmail tabs afterward. Approvals started with the previous version will expire. Anyone who used an invitation but did not finish setup will need a new one.
+
 ## Upgrade an existing passkey installation
 
 Use this procedure for a site that already has this plugin’s original `mp_` tables. Preserve the database, login rules, web address and both encryption keys. No new invitation is needed. A replacement Redis container signs users out.

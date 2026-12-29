@@ -12,7 +12,8 @@ This plugin requires a passkey to sign in to Roundcube webmail. Everyone needs a
 | Try a real mailbox | [Manual pilot](#test-with-a-real-mailbox) |
 | Upgrade an existing passkey installation | [Database and permissions migration](docs/OPERATIONS.md#upgrade-an-existing-passkey-installation) |
 | Move an existing site to passkeys | [Deployment and recovery](docs/OPERATIONS.md#prepare-a-test-copy) |
-| Assess security | [How the plugin works and why](docs/SECURITY.md) and [review record](docs/REVIEW.md) |
+| Understand why webmail still needs a password | [How passkeys and the mail server work together](docs/SECURITY.md) |
+| Assess security | [Design choices](docs/SECURITY.md#why-choose-this-design) and [review record](docs/REVIEW.md) |
 
 The project uses the unmodified Roundcube 1.7.7 Apache image, the Elastic skin, PostgreSQL 16 and Redis with persistence off. Its only direct third-party PHP package is [lbuchs/webauthn](https://github.com/lbuchs/WebAuthn) (MIT). The project has yet to choose a license for its own code.
 

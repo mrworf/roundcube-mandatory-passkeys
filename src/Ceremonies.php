@@ -32,20 +32,36 @@ final class Ceremonies
         return $q;
     }
 
-    private function slot(string $kind): string
+    // A wrong operation, challenge or reviewed change must miss the key entirely.
+    // GETDEL can then consume the matching step exactly once, without a read/delete race.
+    private function slot(string $kind, ?array $session, array $flow, string $proof): string
     {
-        return 'mp:'.$kind.':'.hash('sha256',session_id());
+        $operation = $flow['operation'] ?? '';
+        if (!is_string($operation) || !preg_match('/^[0-9a-f]{32}$/D',$operation) || $proof === '') {
+            throw new OperationConflict();
+        }
+        $scope = [session_id(),$session['id'] ?? null,$session['generation'] ?? null,
+            $session['credential_id'] ?? null,$operation,$proof];
+        if ($kind === 'release' && $session) {
+            // The same mailbox can unlock with several passkeys. The intermediate
+            // value alone cannot identify which change the user just approved.
+            $scope[] = [$flow['intent'] ?? '',$flow['target'] ?? '',$flow['original'] ?? '',$flow['name'] ?? ''];
+        }
+        return 'mp:'.$kind.':'.hash('sha256',json_encode($scope,JSON_THROW_ON_ERROR));
     }
 
-    private function give(string $kind, array $data, int $ttl = 120): void
+    private function give(string $kind, ?array $session, array $flow, string $proof, int $ttl = 120): void
     {
-        E::require($this->cache->setex($this->slot($kind),$ttl,json_encode($data,JSON_THROW_ON_ERROR)));
+        $slot = $this->slot($kind,$session,$flow,$proof);
+        E::require($this->cache->set($slot,json_encode($flow,JSON_THROW_ON_ERROR),['nx','ex'=>$ttl]));
     }
 
-    private function take(string $kind): array
+    private function take(string $kind, ?array $session, array $input, string $proof): array
     {
-        $raw = $this->cache->rawCommand('GETDEL',$this->slot($kind));
-        E::require(is_string($raw));
+        $raw = $this->cache->rawCommand('GETDEL',$this->slot($kind,$session,$input,$proof));
+        if (!is_string($raw)) {
+            throw new OperationConflict();
+        }
         $flow = json_decode($raw,true,12,JSON_THROW_ON_ERROR);
         $this->auditContext = array_intersect_key($flow,array_flip(['operation','id','generation']));
         return $flow;
@@ -95,14 +111,15 @@ final class Ceremonies
         }
     }
 
-    private function creation(array $a, string $inner, bool $first, string $operation): array
+    private function creation(array $a, string $inner, ?array $session, string $operation): array
     {
         $exclude = array_map(fn($row)=>E::decode($row['credential_id']),$this->listing($a));
         $options = $this->auth->getCreateArgs(hex2bin($a['handle']),$a['mailbox'],$a['mailbox'],120,true,true,null,$exclude)->publicKey;
         $options->attestation = 'none';
-        $this->give('creation',['id'=>$a['id'],'generation'=>$a['generation'],'first'=>$first,'operation'=>$operation,
-            'challenge'=>E::encode($this->auth->getChallenge()->getBinaryString())]);
-        return ['options'=>$options,'inner'=>$inner,'binding'=>hash('sha256',E::context($a))];
+        $challenge = E::encode($this->auth->getChallenge()->getBinaryString());
+        $this->give('creation',$session,['id'=>$a['id'],'generation'=>$a['generation'],'first'=>!$session,
+            'operation'=>$operation,'challenge'=>$challenge],$challenge);
+        return compact('options','operation','inner') + ['binding'=>hash('sha256',E::context($a))];
     }
 
     private function begin(array $input): array
@@ -124,23 +141,24 @@ final class Ceremonies
             [$cipher,$inner] = $this->vault->create($a,$input['password']);
             $this->query('INSERT INTO mp_vault VALUES (?,?,?)',$a['id'],$a['generation'],$cipher);
             $this->query('DELETE FROM mp_enrollment WHERE account_id=?',$a['id']);
-            return $this->creation($a,$inner,true,$operation);
+            return $this->creation($a,$inner,null,$operation);
         });
     }
 
-    private function client(array $input): string
+    private function client(array $input): array
     {
         $json = E::decode($input['client']);
         $data = json_decode($json,true,12,JSON_THROW_ON_ERROR);
         E::require($data['origin']===$this->config['origin'] && !($data['crossOrigin'] ?? false));
-        return $json;
+        return [$json,$data['challenge']];
     }
 
     private function register(array $input, ?array $session): array
     {
-        $flow = $this->take('creation');
+        [$client,$challenge] = $this->client($input);
+        $flow = $this->take('creation',$session,$input,$challenge);
         E::require($flow['first'] === ($session === null) && (!$session || $session['id']===$flow['id']));
-        $key = $this->auth->processCreate($this->client($input),E::decode($input['attestation']),
+        $key = $this->auth->processCreate($client,E::decode($input['attestation']),
             E::decode($flow['challenge']),true,true,false);
         $id = E::encode((string)$key->credentialId);
         E::require($id === $input['credential'] && strlen(E::decode($input['wrapped']))===100);
@@ -157,26 +175,45 @@ final class Ceremonies
             }
             $audit->record('registered',$a,$flow['operation'],ip:$this->ip,target:Audit::keyRef($id));
         });
-        return $this->challenge($session ? 'activate' : 'first',$session,$id,$flow['operation']);
+        return $this->challenge($session ? 'activate' : 'first',$session,$id,$name,operation:$flow['operation']);
     }
 
-    private function challenge(string $action, ?array $session, string $target, ?string $operation = null): array
+    private function challenge(string $intent, ?array $session, string $target, string $name = '',
+        string $original = '', ?string $operation = null): array
     {
+        if ($intent === 'login' || $intent === 'add') {
+            E::require($target === '' && $original === '' && $name === '');
+        }
         $ids = [];
-        if (in_array($action,['first','activate'],true)) {
+        if (in_array($intent,['first','activate'],true)) {
             $ids = [E::decode($target)];
         } elseif ($session) {
+            $matched = false;
             foreach ($this->listing($session) as $row) {
-                if ($action !== 'delete' || $target !== $row['credential_id']) {
-                    $ids[] = E::decode($row['credential_id']);
+                if ($target === $row['credential_id']) {
+                    $matched = $original === $row['name'];
+                    if ($intent === 'delete') {
+                        continue;
+                    }
                 }
+                $ids[] = E::decode($row['credential_id']);
             }
             E::require(count($ids)>0);
+            if ($intent !== 'add' && !$matched) {
+                throw new OperationConflict();
+            }
+            if ($intent === 'rename') {
+                E::require($name === self::name($name) && $name !== $original);
+            } elseif ($intent === 'delete') {
+                E::require($name === '');
+            }
         }
+        $operation ??= Audit::operation();
         $options = $this->auth->getGetArgs($ids,120,true,true,true,true,true,true)->publicKey;
-        $this->give('assertion',['action'=>$action,'target'=>$target,'operation'=>$operation ?? Audit::operation(),'owner'=>$session['id'] ?? null,
-            'challenge'=>E::encode($this->auth->getChallenge()->getBinaryString())]);
-        return ['options'=>$options];
+        $challenge = E::encode($this->auth->getChallenge()->getBinaryString());
+        $flow = compact('intent','target','original','name','operation','challenge') + ['owner'=>$session['id'] ?? null];
+        $this->give('assertion',$session,$flow,$challenge);
+        return compact('options','operation');
     }
 
     private function credential(array $flow, string $id, ?array $session): array
@@ -186,46 +223,50 @@ final class Ceremonies
             WHERE k.credential_id=? AND a.backend=?", $id,$this->config['imap_host'])->fetch(PDO::FETCH_ASSOC);
         E::require((bool)$key && $flow['owner']===($session['id'] ?? null)
             && (!$session || ($key['id']===$session['id'] && $this->valid($session))));
-        E::require($key['state']===($flow['action']==='first' ? 'verifying' : 'active'));
-        if (in_array($flow['action'],['activate','first'],true)) {
+        E::require($key['state']===($flow['intent']==='first' ? 'verifying' : 'active'));
+        if (in_array($flow['intent'],['activate','first'],true)) {
             E::require($flow['target']===$id && !$key['verified'] && $key['fresh']);
         } else {
-            E::require($key['verified'] && ($flow['action']!=='delete' || $flow['target']!==$id));
+            E::require($key['verified'] && ($flow['intent']!=='delete' || $flow['target']!==$id));
         }
         return $key;
     }
 
     private function assertion(array $input, ?array $session): array
     {
-        $flow = $this->take('assertion');
+        [$client,$challenge] = $this->client($input);
+        $flow = $this->take('assertion',$session,$input,$challenge);
         $id = $input['credential'];
         $a = $this->credential($flow,$id,$session);
-        E::require(($input['handle']==='' && $flow['action']!=='login')
+        E::require(($input['handle']==='' && $flow['intent']!=='login')
             || hash_equals(hex2bin($a['handle']),E::decode($input['handle'])));
         $this->auditContext += array_intersect_key($a,array_flip(['id','generation']));
-        $this->auth->processGet($this->client($input),E::decode($input['data']),E::decode($input['signature']),
+        $this->auth->processGet($client,E::decode($input['data']),E::decode($input['signature']),
             $a['public_key'],E::decode($flow['challenge']),$a['counter'],true,true);
         $counter = $this->auth->getSignatureCounter() ?? 0;
         E::require($this->query('UPDATE mp_credential SET counter=? WHERE credential_id=? AND generation=? AND counter=?',
             max($counter,$a['counter']),$id,$a['generation'],$a['counter'])->rowCount()===1);
-        $this->give('release',$flow+['id'=>$a['id'],'generation'=>$a['generation'],'credential_id'=>$id],30);
-        return ['wrapped'=>$a['wrapped_key'],'binding'=>hash('sha256',E::context($a))];
+        // Each verified assertion gets a fresh, short-lived receipt. The operation
+        // ID is also used in the audit log and is never sufficient for approval.
+        $approval = bin2hex(random_bytes(16));
+        $this->give('release',$session,$flow+['id'=>$a['id'],'generation'=>$a['generation'],'credential_id'=>$id],$approval,30);
+        return ['approval'=>$approval,'wrapped'=>$a['wrapped_key'],'binding'=>hash('sha256',E::context($a))];
     }
 
-    private function unlock(?array $session, string $inner): array
+    private function unlock(?array $session, array $input): array
     {
-        $flow = $this->take('release');
+        $flow = $this->take('release',$session,$input,$input['approval'] ?? '');
         $a = $this->credential($flow,$flow['credential_id'],$session);
         E::require($flow['generation']===$a['generation'] && $flow['id']===$a['id']);
         $cipher = $this->query('SELECT ciphertext FROM mp_vault WHERE account_id=? AND generation=?',
             $a['id'],$a['generation'])->fetchColumn();
-        return [$flow,$a,$this->vault->recover($a,$inner,$cipher)];
+        return [$flow,$a,$this->vault->recover($a,$input['inner'],$cipher)];
     }
 
-    public function authorize(string $inner): array
+    public function authorize(array $input): array
     {
-        [$flow,$a,$password] = $this->unlock(null,$inner);
-        E::require(in_array($flow['action'],['login','first'],true));
+        [$flow,$a,$password] = $this->unlock(null,$input);
+        E::require(in_array($flow['intent'],['login','first'],true));
         return [$flow,$a['mailbox'],$password];
     }
 
@@ -241,7 +282,7 @@ final class Ceremonies
     public function approve(array $flow, string $username): array
     {
         return Audit::atomic($this->db, function (Audit $audit) use ($flow,$username) {
-            $this->owner($flow,$flow['action']==='first' ? 'verifying' : 'active');
+            $this->owner($flow,$flow['intent']==='first' ? 'verifying' : 'active');
             $a = $this->credential($flow,$flow['credential_id'],null);
             E::require($username===$a['mailbox']);
             $this->query("UPDATE mp_account SET state='active' WHERE id=?",$a['id']);
@@ -262,8 +303,8 @@ final class Ceremonies
 
     private function manage(array $session, array $input): array
     {
-        [$flow,$a,$password] = $this->unlock($session,$input['inner']);
-        $action = $flow['action'];
+        [$flow,$a,$password] = $this->unlock($session,$input);
+        $action = $flow['intent'];
         if ($action==='activate') {
             E::require($this->backend($a['mailbox'],$password));
         }
@@ -273,20 +314,24 @@ final class Ceremonies
             $this->credential($flow,$flow['credential_id'],$session);
             if ($action==='delete') {
                 // A distinct active signing key must still exist under the same account lock.
-                E::require($this->query('DELETE FROM mp_credential WHERE account_id=? AND credential_id=? AND verified',
-                    $a['id'],$flow['target'])->rowCount()===1);
+                if ($this->query('DELETE FROM mp_credential WHERE account_id=? AND credential_id=? AND verified AND name=?',
+                    $a['id'],$flow['target'],$flow['original'])->rowCount()!==1) {
+                    throw new OperationConflict();
+                }
                 $target = Audit::keyRef($flow['target']);
                 $this->query('INSERT INTO mp_cleanup (account_id,generation,operation_id,credential_ref)
                     VALUES (?,?,?,?)',$a['id'],$a['generation'],$flow['operation'],$target);
                 $audit->record('cleanup',$a,$flow['operation'],'web','pending',ip:$this->ip,target:$target);
             } elseif ($action==='rename') {
-                E::require($this->query('UPDATE mp_credential SET name=? WHERE account_id=? AND credential_id=? AND verified',
-                    self::name($input['name']),$a['id'],$flow['target'])->rowCount()===1);
+                if ($this->query('UPDATE mp_credential SET name=? WHERE account_id=? AND credential_id=? AND verified AND name=?',
+                    $flow['name'],$a['id'],$flow['target'],$flow['original'])->rowCount()!==1) {
+                    throw new OperationConflict();
+                }
             } else {
                 E::require(in_array($action,['add','activate'],true));
             }
             $this->stamp($audit,$flow,$action);
-            return $action==='add' ? $this->creation($a,$input['inner'],false,$flow['operation']) : [];
+            return $action==='add' ? $this->creation($a,$input['inner'],$session,$flow['operation']) : [];
         });
         if ($action==='delete') {
             // Revocation is already committed. A worker will retry a failed purge.
@@ -308,7 +353,8 @@ final class Ceremonies
             'begin' => !$session ? $this->begin($input) : throw new \DomainException(),
             'register' => $this->register($input,$session),
             'challenge' => (!$session && $action==='login') || ($session && in_array($action,['add','delete','rename'],true))
-                ? $this->challenge($action,$session,$input['target'] ?? '') : throw new \DomainException(),
+                ? $this->challenge($action,$session,$input['target'] ?? '',$input['name'] ?? '',$input['original'] ?? '')
+                : throw new \DomainException(),
             'assert' => $this->assertion($input,$session),
             'manage' => $session ? $this->manage($session,$input) : throw new \DomainException(),
             default => throw new \DomainException()

@@ -167,7 +167,7 @@ try {
     },{times:1});
     await enroll(lee,'lee','orchid');
     assert.ok(registered,'registration must not authorize mail');
-    assert.deepEqual(lee.logins,['_token,inner']);
+    assert.deepEqual(lee.logins,['_token,approval,inner,operation']);
     const page=lee.page;
     const cookies=await page.context().cookies();
     assert.ok(cookies.filter(c=>c.name.startsWith('roundcube')).every(c=>c.httpOnly && c.secure && c.sameSite==='Strict'));
@@ -217,7 +217,7 @@ try {
     assert.ok(localTime);
     assert.match(await page.locator('tr[data-key] td').nth(3).innerText(),/^\d+\./);
     const only=await page.locator('[data-key]').getAttribute('data-key');
-    assert.equal(await tryPost(page,'plugin.mp-challenge',{intent:'delete',target:only}),403);
+    assert.equal(await tryPost(page,'plugin.mp-challenge',{intent:'delete',target:only,original:'lee main'}),403);
     console.log('PASS local timestamp, IP, server rejects last-key deletion');
     const add = page.locator('[data-op=add]');
     const next = page.locator('#mp-flow-next');
@@ -288,6 +288,117 @@ try {
     assert.match(await page.locator('.mp-list table').innerText(),/Travel key/);
     console.log('PASS guided add, cancel, name validation and pending key isolation');
     console.log('PASS additional key activation');
+    // Both tabs share Roundcube cookies. Chromium's virtual authenticator belongs
+    // to the first tab, so the popup asks its same-origin opener for the prompt.
+    const popup = page.waitForEvent('popup');
+    await page.evaluate(()=>{ window.open(location.href, '_blank'); });
+    const tab = await popup;
+    tab.setDefaultTimeout(8000);
+    await tab.locator('[data-key]').nth(1).waitFor();
+    const shareDevice=()=>{
+        navigator.credentials.get = options => window.opener.navigator.credentials.get(options);
+    };
+    await tab.addInitScript(shareDevice);
+    await tab.evaluate(shareDevice);
+
+    const manage = 'plugin.mp-manage';
+    const names = () => sql("SELECT name FROM mp_credential k JOIN mp_account a ON k.account_id=a.id WHERE a.mailbox='lee@example.org' AND verified ORDER BY created_at");
+    async function reviewRename(view, original, name) {
+        await view.locator('tr[data-key]',{hasText:original}).locator('[data-op=rename]').click();
+        await view.fill('#mp-flow-name',name);
+        await view.click('#mp-flow-next');
+    }
+    async function pendingRename(view, original, name) {
+        await reviewRename(view,original,name);
+        let resume;
+        const gate = new Promise(resolve=>{ resume=resolve; });
+        await view.route('**/*'+manage,async route=>{
+            if (await gate) await route.continue();
+            else await route.abort();
+        },{times:1});
+        const request=view.waitForRequest(r=>r.url().endsWith(manage));
+        await view.getByRole('button',{name:'Verify and rename'}).click();
+        const fields=(await request).postDataJSON();
+        assert.equal(fields.original,original);
+        assert.equal(fields.name,name);
+        assert.ok(/^[0-9a-f]{32}$/.test(fields.operation));
+        assert.ok(fields.approval);
+        return {fields,abort:()=>resume(false),finish:async (status=200)=>{
+            const response=view.waitForResponse(r=>r.url().endsWith(manage));
+            resume(true);
+            assert.equal((await response).status(),status);
+            await view.getByText(status===200?'Passkey renamed':'Check your passkey list',{exact:true}).waitFor();
+        }};
+    }
+
+    // Start a second challenge before the first signed response reaches PHP.
+    let releaseAssertion;
+    const paused=new Promise(resolve=>{ releaseAssertion=resolve; });
+    await page.route('**/*plugin.mp-assert',async route=>{
+        await paused;
+        await route.continue();
+    },{times:1});
+    const signing=page.waitForRequest(r=>r.url().endsWith('plugin.mp-assert'));
+    const waitingDesk=pendingRename(page,'Spare','Desk key');
+    const firstAssertion=(await signing).postDataJSON();
+    await reviewRename(tab,'Travel key','Canceled');
+    await tab.evaluate(()=>{
+        const get=navigator.credentials.get;
+        navigator.credentials.get=()=>{
+            navigator.credentials.get=get;
+            return Promise.reject(new DOMException('Canceled','NotAllowedError'));
+        };
+    });
+    const prompt=tab.waitForResponse(r=>r.url().endsWith('plugin.mp-challenge'));
+    await tab.click('#mp-flow-next');
+    await tab.locator('#mp-status.mp-error').filter({hasText:'canceled'}).waitFor();
+    await tab.click('#mp-flow-cancel');
+    const canceled=await (await prompt).json();
+    assert.equal(await tryPost(tab,'plugin.mp-assert',{...firstAssertion,operation:canceled.operation}),409);
+    releaseAssertion();
+    const desk=await waitingDesk;
+    console.log('PASS overlapping challenges survive cancellation and reject a mismatched operation');
+    const backup=await pendingRename(tab,'Travel key','Backup key');
+    assert.notEqual(backup.fields.operation,desk.fields.operation);
+    assert.ok(backup.fields.approval!==desk.fields.approval);
+    for (const changed of [
+        {operation:backup.fields.operation},{approval:backup.fields.approval},{operation:''},
+        {name:'Changed after review'},{target:backup.fields.target},{intent:'delete'},{original:'Old name'}
+    ]) {
+        assert.equal(await tryPost(page,manage,{...desk.fields,...changed}),409);
+    }
+    const {_token,...otherSession}=desk.fields;
+    assert.equal(await tryPost(sam.page,manage,otherSession),409);
+    assert.equal(names(),'Spare\nTravel key');
+    await desk.finish();
+    assert.equal(names(),'Desk key\nTravel key');
+    assert.equal(await tryPost(page,manage,desk.fields),409);
+    await backup.finish();
+    assert.equal(names(),'Desk key\nBackup key');
+    console.log('PASS two tabs rename separate keys despite cancellation and interleaved approvals');
+    console.log('PASS mismatched actions, names, keys, sessions and receipts preserve both approvals and duplicates fail');
+    sensitive.push(desk.fields.approval,backup.fields.approval);
+    await page.reload();
+    await tab.reload();
+    const stale=await pendingRename(page,'Desk key','Older change');
+    const latest=await pendingRename(tab,'Desk key','Spare');
+    await latest.finish();
+    await stale.finish(409);
+    assert.equal(names(),'Spare\nBackup key');
+    await tab.close();
+    await next.click();
+    await page.locator('.mp-key-name',{hasText:'Spare'}).waitFor();
+    console.log('PASS a stale rename cannot overwrite a newer change to the same key');
+
+    const expired=await pendingRename(page,'Spare','Expired change');
+    const releases=compose('cache','redis-cli','--scan','--pattern','mp:release:*').split('\n');
+    assert.equal(releases.length,1);
+    const ttl=Number(compose('cache','redis-cli','TTL',releases[0]));
+    assert.ok(ttl>0 && ttl<=30);
+    assert.equal(compose('cache','redis-cli','PEXPIRE',releases[0],'1'),'1');
+    await expired.finish(409);
+    assert.equal(names(),'Spare\nBackup key');
+    console.log('PASS an expired approval returns a clear conflict and leaves the passkey unchanged');
     const firstCookies=await page.context().cookies();
     await page.context().clearCookies();
     await page.goto(origin);
@@ -324,7 +435,7 @@ try {
     await page.waitForURL(/_task=mail/);
     console.log('PASS sign-in progress, recovery and repeat login with spare');
     await page.goto(origin+'/?_task=settings&_action=plugin.passkeys');
-    await page.locator('tr[data-key]',{hasText:'Travel key'}).locator('[data-op=delete]').click();
+    await page.locator('tr[data-key]',{hasText:'Backup key'}).locator('[data-op=delete]').click();
     assert.match(await guide.innerText(),/You’ll be signed out/);
     await next.click();
     assert.match(await guide.innerText(),/Use “Spare”/);
@@ -332,7 +443,7 @@ try {
     await page.locator('tr[data-key]',{hasText:'Spare'}).locator('[data-op=delete]').click();
     assert.match(await guide.innerText(),/stay signed in/);
     await next.click();
-    assert.match(await guide.innerText(),/Use “Travel key” to approve deleting “Spare”/);
+    assert.match(await guide.innerText(),/Use “Backup key” to approve deleting “Spare”/);
     // A fixture-only DB rule interrupts the immediate purge after deletion commits.
     sql("REVOKE DELETE ON mp_cleanup FROM mp_web");
     try {
@@ -355,13 +466,13 @@ try {
     await page.locator('[data-key]').nth(1).waitFor({state:'detached'});
     await page.click('[data-op=delete]');
     await page.getByText('You can’t delete your last passkey').waitFor();
-    assert.match(await guide.innerText(),/Travel key/);
+    assert.match(await guide.innerText(),/Backup key/);
     await cancel.click();
     console.log('PASS guided deletion, session warning, cancellation and last-key guard');
     const old=await browser.newContext({ignoreHTTPSErrors:true});
     await old.addCookies(firstCookies);
     assert.ok((await (await old.request.get(origin+'/?_task=mail')).text()).includes('id="mp-sign"'));
-    assert.deepEqual(lee.logins,['_token,inner','_token,inner']);
+    assert.deepEqual(lee.logins,['_token,approval,inner,operation','_token,approval,inner,operation']);
 
     await switchDeviceAfterVerification();
     await add.click();
@@ -373,7 +484,7 @@ try {
     await next.click();
     await page.locator('.mp-key-name',{hasText:'Replacement'}).waitFor();
     const activeCookies=await page.context().cookies();
-    await page.locator('tr[data-key]',{hasText:'Travel key'}).locator('[data-op=delete]').click();
+    await page.locator('tr[data-key]',{hasText:'Backup key'}).locator('[data-op=delete]').click();
     assert.match(await guide.innerText(),/You’ll be signed out/);
     await next.click();
     assert.match(await guide.innerText(),/Use “Replacement”.*You’ll be signed out/);
@@ -399,6 +510,10 @@ try {
     await page.click('#mp-sign');
     await page.waitForURL(/_task=mail/);
     console.log('PASS deleting current key warns twice, signs out, rejects old cookies and permits replacement login');
+    await page.goto(origin+'/?_task=settings&_action=plugin.passkeys');
+    const interrupted=await pendingRename(page,'Replacement','After reset');
+    interrupted.abort();
+    await page.locator('#mp-status.mp-error').waitFor();
     const before=await page.context().cookies();
     await page.context().clearCookies();
     await page.goto(origin);
@@ -413,8 +528,14 @@ try {
     assert.equal((await denied).status(),403);
     await page.waitForURL(/_action=login/);
     await page.goto(origin);
-    assert.equal(await tryPost(page,'login',{inner:held.inner}),403);
+    assert.equal(await tryPost(page,'login',{inner:held.inner,operation:held.operation,approval:held.approval}),403);
     await old.addCookies(before);
+    const revoked=await old.request.post(origin+'/?_task=settings&_action=plugin.mp-manage',{
+        form:interrupted.fields, headers:{Origin:origin}
+    });
+    assert.equal(revoked.status(),403);
+    assert.equal(names(),'');
+    console.log('PASS a reset blocks an already approved passkey change');
     for (const route of ['/?_task=mail','/?_task=settings',path,'/?_task=mail&_action=refresh']) {
         const response=await old.request.get(origin+route);
         assert.ok(response.status()===403 || (await response.text()).includes('id="mp-sign"'));

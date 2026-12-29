@@ -48,6 +48,7 @@ Select **Need help?** on the sign-in page. Contact your administrator through a 
 
 | What happened? | What to do |
 |---|---|
+| I see **Check your passkey list**. | Select **Back to passkeys**. Another tab may have changed the key, or the request may have expired. Check the current name and try again only if you still need the change. |
 | I lost a device. | Sign in with a spare and delete the lost device’s passkey. If you have no working key, ask for a reset. |
 | My invitation expired or setup stopped after verification. | Ask for a fresh invitation. Have your current mailbox password ready. |
 | My mailbox password changed. | Ask for a reset and enroll with the new password. |

@@ -1,6 +1,6 @@
 # Archived security review of mandatory passkeys for Roundcube
 
-**This review describes the earlier pilot.** The findings and test results below apply to the revision listed in the table. See the [hardening follow-up](REVIEW.md#hardening-follow-up) for changes since then, including the remaining issue with concurrent passkey changes.
+**This review describes the earlier pilot.** The findings and test results below apply to the revision listed in the table. See the [hardening follow-up](REVIEW.md#hardening-follow-up) for changes since then, including the fix for concurrent passkey changes.
 
 ## Original recommendation
 

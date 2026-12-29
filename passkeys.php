@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
 
-use MandatoryPasskeys\{Audit,Ceremonies,Envelope,Sessions};
+use MandatoryPasskeys\{Audit,Ceremonies,Envelope,OperationConflict,Sessions};
 
 require_once __DIR__.'/vendor/autoload.php';
 
@@ -141,7 +141,7 @@ final class passkeys extends rcube_plugin
             if ($login) {
                 Envelope::require(!$signed && isset($_POST['inner']) && !isset($_POST['_user'])
                     && !isset($_POST['_pass']) && !isset($_POST['_host']));
-                $this->candidate = $this->service->authorize($_POST['inner']);
+                $this->candidate = $this->service->authorize($_POST);
                 return $args;
             }
             $payload = $this->service->dispatch($step,$_POST,$ref);
@@ -157,6 +157,9 @@ final class passkeys extends rcube_plugin
             header('Content-Type: application/json');
             echo json_encode($payload,JSON_THROW_ON_ERROR);
             exit;
+        } catch (OperationConflict) {
+            $this->failure($event,'operation_conflict');
+            $this->stop($signed ? 409 : 403);
         } catch (Throwable $error) {
             $this->failure($event, $error instanceof PDOException || $error instanceof RedisException
                 ? 'dependency_failed' : 'rejected');

@@ -8,17 +8,19 @@ The tested flows showed no unauthorized mailbox access. The tests cannot establi
 
 ## Hardening follow-up
 
-**Keep the release in the pilot.** Four changes passed the local checks. One finding still needs work. Production checks and independent review remain open.
+**Keep the release in the pilot.** All five findings now have fixes that passed local tests. Production checks and independent review remain open.
 
 | Finding | What changed | What we verified |
 |---|---|---|
 | [SEC-01](SECURITY-REVIEW.md#sec-01) | Webmail, invitation commands and cleanup use separate database roles. Only the database service receives the administrator credentials. | We checked the grants, generated file permissions, sign-in, resets and cleanup. The runtime roles cannot edit existing audit entries. |
 | [SEC-02](SECURITY-REVIEW.md#sec-02) | The gateway discards the session created during a readiness check. Redis has a memory limit and the worker reports capacity warnings. | Repeated stylesheet requests left no sessions or cookies. Missing dependencies still blocked access. We have yet to measure production capacity. |
-| [SEC-03](SECURITY-REVIEW.md#sec-03) | **Open.** Two tabs can replace a pending approval in the same session. | Manage one passkey at a time. Test simultaneous changes before rollout. |
+| [SEC-03](SECURITY-REVIEW.md#sec-03) | Each operation has its own challenge and one-use approval. The server checks the action, key and reviewed names. | Two tabs renamed different keys. Conflicting changes to one key, mismatched details, duplicate submissions, expired approvals and a reset during a change all failed safely. |
 | [SEC-04](SECURITY-REVIEW.md#sec-04) | Deleting one key now queues cleanup in the same transaction. The worker can retry the job. | We interrupted cleanup, retried after a restart and checked unrelated sessions. Deleting the current key signed the user out. Old cookies failed and the spare worked. |
 | [SEC-05](SECURITY-REVIEW.md#sec-05) | Operation IDs link a change to its outcome and cleanup count. The audit table uses separate references for the affected key and the key that approved the change. | We checked successful changes, rejected requests, a rolled-back reset, retry counts and sample logs for exposed test secrets. |
 
-The run passed 40 database and service checks, 3 migration and permission checks and 39 GreenMail browser checks. The migration test restored a sample database with the original plugin schema. It preserved the enrolled key, encrypted password record, pending reset, audit history and Roundcube preferences.
+The run passed 40 database and service checks, 3 migration and permission checks and 45 GreenMail browser checks. The migration test restored a sample database with the original plugin schema. It preserved the enrolled key, encrypted password record, pending reset, audit history and Roundcube preferences.
+
+The [two-tab tests](../tests/browser.mjs) used two Settings pages in one Chromium session. Both used the first page’s virtual passkey device. We paused requests before verification and again before saving. A canceled prompt and a mismatched response left the other tab’s request usable. Both tabs could finish their own changes. We shortened the Redis expiry in the test after checking the 30-second limit.
 
 We also updated the local pilot without replacing its database or session store. We checked the gateway, worker, role setup and existing enrollment record. This check did not sign in to a live mailbox or send mail.
 
