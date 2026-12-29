@@ -4,9 +4,9 @@
 [![Tests](https://github.com/mrworf/roundcube-mandatory-passkeys/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/mrworf/roundcube-mandatory-passkeys/actions/workflows/tests.yml)
 [![Dependency audit](https://github.com/mrworf/roundcube-mandatory-passkeys/actions/workflows/dependencies.yml/badge.svg?branch=main)](https://github.com/mrworf/roundcube-mandatory-passkeys/actions/workflows/dependencies.yml)
 
-**Mandatory passkeys are ready to use with Roundcube 1.7.7.** Everyone signs in to webmail with a passkey. A mailbox password alone cannot open Roundcube.
+This plugin requires everyone to sign in to Roundcube with a passkey. A mailbox password alone is no longer enough to access webmail.
 
-If you use webmail, [enroll with your administrator’s invitation](docs/USERS.md#enroll-for-the-first-time). You’ll need your mailbox password for setup and a device or password manager that supports the WebAuthn PRF extension. Once you’ve signed in, [add a spare passkey](docs/USERS.md#add-a-spare) so you can get back in if you lose a device.
+To [set up your first passkey](docs/USERS.md#enroll-for-the-first-time), you’ll need an invitation from your administrator, your mailbox password and a device or password manager that supports the WebAuthn PRF extension. Once you’ve signed in, [add a spare passkey](docs/USERS.md#add-a-spare) so you can get back in if you lose a device.
 
 ## Deploy on an existing Roundcube site
 
