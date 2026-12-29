@@ -1,29 +1,69 @@
-# Security design and review scope
+# How the plugin protects webmail
 
-This is an implementation for independent review. The repository contains new code and uses the MIT-licensed lbuchs/WebAuthn dependency. Project licensing is undecided. Stock Roundcube and development tools retain their own terms.
+The plugin requires a passkey to open Roundcube. Roundcube still needs the mailbox password to connect to the mail server. The plugin stores an encrypted copy and recovers the password during sign-in.
 
-## Account and credential lifecycle
+## What this design covers
 
-The account identity is a fixed backend URI plus the canonical login. The CLI issues an invitation under a PostgreSQL account lock. A reset increments the generation, replaces the random handle, removes current credentials, vault and enrollment, writes a cleanup job and commits the new digest and audit event together. The invitation contains 32 random bytes represented as 64 hex digits. A matching digest permits at most five password checks. An additional per-IP limit applies to the web endpoints.
+The plugin controls access to webmail. It leaves direct IMAP and SMTP access policies to the mail server. It does not deploy client certificates or bind a session to a particular browser device.
 
-The trusted server checks the password with a separate IMAP connection before consuming the digest. The server immediately exchanges the short-lived enrollment binding for a session-bound creation challenge. Creating a credential grants no mailbox access. The client must complete a fresh assertion using the newly created credential. A first key becomes active only after native IMAP login and a final account check. An additional key must independently unlock the vault and pass IMAP authentication before activation. Pending records never count as working keys.
+The design assumes you can trust the running server, proxy, browser and JavaScript the server delivers. A compromised component can capture credentials. See the [review record](REVIEW.md) for the checks completed and the work still required.
 
-The browser uses discoverable credentials with user verification. Registration and assertion validate the exact configured origin, challenge, RP and user verification. The application also checks the resolved account, user handle, key state, generation and action. The server issues two-minute single-use challenges. A verified assertion grants a 30-second one-use release scoped to the current temporary or authenticated session. Reset invalidates old authorizations through database lookups. A canceled enrollment after redemption requires an administrator.
+## What happens when an operator issues an invitation?
 
-## Secret boundaries
+The plugin identifies an account by the mail server address and the login after applying Roundcube’s domain and case rules. The [enrollment service](../src/Enrollment.php) locks the PostgreSQL account row while it updates access.
 
-The server creates a 32-byte random data key. Sodium XChaCha20-Poly1305 encrypts the password under that key and protects the key under the independent mounted server key. Each layer authenticates its purpose and a versioned context including backend, mailbox, account ID, generation and random handle. Every encryption uses a new nonce.
+Each account has a version number called a *generation*. A reset makes the following changes in one database transaction.
 
-The browser uses the authenticator PRF with a fixed application input and imports the 32-byte result as a nonextractable Web Crypto AES-GCM key. It wraps the server envelope with a random 12-byte IV and authenticates the context digest and credential ID. Only the combined outer wrap is stored in the credential table. During login the server releases that wrap after verifying a signature. Only the still-encrypted server envelope returns to the server. PRF results are explicitly excluded from the network payload.
+1. Increase the generation and replace the random account identifier that the passkey provider uses.
+2. Remove the old passkeys, encrypted password record and any outstanding invitation or enrollment.
+3. Queue cleanup of the previous generation’s sessions.
+4. Store a hash of the new invitation and record the reset in the audit log.
 
-The intermediate is reusable. Capturing one intermediate plus the server key and database can reveal that generation's password. Never persist request bodies, response bodies, authorization data or browser recordings. A hostile running server, modified JavaScript or compromised browser can capture credentials. The server cannot independently attest to correct client-side PRF handling. The encryption design assumes an honest client during registration and login. Session storage and historical backups are separate risks.
+If the transaction fails, PostgreSQL rolls back the changes. After it succeeds, checks against the current generation reject old authorizations even if Redis cleanup is pending.
 
-## Authorization and revocation
+An invitation contains 32 random bytes encoded as 64 hexadecimal characters. A matching code allows up to five password checks. The web endpoints also limit requests by IP address.
 
-Only the startup hook can populate a request-local verified candidate. The authenticate handler requires native request validation and terminates the hook chain. Roundcube then uses its own IMAP login and session rotation. The final check runs under an account lock before indexing the rotated session. All protected requests validate native cookies and IP, account generation, active credential, Redis membership, activity and absolute lifetime. A real interaction refreshes the idle key at most every 30 seconds. A holder of valid cookies can simulate activity. IP binding cannot distinguish devices on the same NAT.
+## When does a passkey grant access?
 
-Reset and credential deletion invalidate subsequent requests. They cannot recall already dispatched operations. A shutdown check removes late Redis writes after revocation under normal shutdown. A process crash may leave material until Redis expiry. No browser session binding, direct IMAP or SMTP access policy, or client certificate rollout is included.
+1. The server checks the mailbox password over a separate IMAP connection. If the check succeeds, it consumes the invitation and ties enrollment to the browser session.
+2. The server sends a one-use challenge to create a passkey. The browser asks the user to save it. At this point the passkey is still pending.
+3. The user verifies the new passkey by signing a fresh challenge. WebAuthn calls this signed response an *assertion*.
+4. For a first passkey, Roundcube signs in to IMAP and the plugin checks the account again before activating the key. A spare must also unlock the stored password and pass IMAP authentication before it becomes active.
 
-## Review before rollout
+If first enrollment stops after the server accepts the code, an operator must [issue a new invitation](OPERATIONS.md#issue-an-invitation-or-reset-access). Pending keys never count toward the minimum of one verified passkey.
 
-Independently review the cryptographic composition, browser trust model, server and proxy logging, replay protection, plugin ordering, direct origin isolation, race tests, deployment secrets, session lifecycle, recovery and backup restoration. Do not allow an untested build to receive traffic. The automated suite does not substitute for this review.
+### What the server checks
+
+The browser uses discoverable passkeys, so users can select an account at sign-in. The server checks the exact web origin, the passkey domain (relying party ID), the challenge and the device’s confirmation that it verified the user. The [application](../src/Ceremonies.php) also checks the account, user identifier, key status, generation and requested action.
+
+| Authorization | Lifetime | Scope |
+|---|---|---|
+| Creation or verification challenge | Two minutes | One use in the requesting session |
+| Permission to unlock the password after a verified assertion | 30 seconds | One use for the approved action in the same session |
+
+A user must verify a different active key to delete a passkey. The server checks that key again while it holds the account lock. This prevents deletion of the final verified key.
+
+## How the plugin protects the mailbox password
+
+The server and browser each apply a layer of encryption. The term *wrap* means encrypting a key so it can be stored or transferred.
+
+1. **Server** — The [encryption code](../src/Envelope.php) generates a random 32-byte data key. It uses XChaCha20-Poly1305 to encrypt the password with that key and to wrap the data key with a separate server key. Each operation uses a fresh nonce and authenticates its purpose, the format version, server address, mailbox, account ID, generation and random account identifier.
+2. **Browser** — The [client](../client.js) asks the authenticator’s pseudorandom function (PRF) for a result using a fixed application input. It imports the 32-byte result as a nonextractable AES-GCM key in Web Crypto. It wraps the server’s encrypted data key with a random 12-byte initialization vector. It authenticates the account context digest and credential ID. The credential table stores this doubly wrapped key.
+3. **Sign-in** — After verifying the signature, the server sends the doubly wrapped key to the browser. The browser removes its layer and returns the data key still encrypted under the server key. The browser excludes the PRF result from the request. The server can now recover the password for IMAP.
+
+**Keep request and response bodies out of logs, traces and browser recordings.** The intermediate value that the browser returns is reusable. Someone with that value, the server key and the database could recover the password for that generation.
+
+The server cannot independently verify how the browser handled the PRF result. Protect session storage and historical backups separately.
+
+## How sessions start and end
+
+Only the startup hook can supply a verified login for the current request. The authentication handler checks Roundcube’s request validation and stops later authentication hooks. Roundcube signs in to IMAP and rotates the session ID. The plugin checks the account under lock before recording the new session in Redis.
+
+For each protected request, the plugin checks the Roundcube cookies, client IP, account generation, active key, [Redis session record](../src/Sessions.php) and time limits.
+
+- A session ends after 30 minutes without activity or eight hours after sign-in. The client reports interaction at most once every 30 seconds. Background polling does not extend the idle limit.
+- Someone with valid cookies can simulate activity. Devices sharing a public IP address can appear identical to the IP check.
+- A reset revokes all sessions for the account. Deleting one key revokes sessions that used it. These changes block subsequent requests. Operations already underway can still finish.
+- During normal shutdown, the plugin removes late Redis writes for revoked sessions. If the process crashes, data may remain until Redis expires it.
+
+Before deployment, complete the [independent review and site checks](REVIEW.md#before-production).

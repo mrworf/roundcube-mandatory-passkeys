@@ -1,29 +1,48 @@
-# Implementation security review
+# Security review and test results
 
-Reviewed the roundcube-mandatory-passkeys working tree based on 58957dffcc31760d89053996d753ec634e44d131 on 2026-12-29 UTC. This is a developer review of the new PHP, JS, PostgreSQL schema, Docker and proxy configuration. An independent reviewer has not assessed the design. See SECURITY.md for the threat model.
+**An independent security review and production rollout are still pending.** Developers reviewed the PHP, JavaScript, PostgreSQL schema, Docker configuration and proxy configuration on 29 December 2026 UTC. The review used the working tree based on commit `58957dffcc31760d89053996d753ec634e44d131`. Later browser tests cover additional changes.
 
-The protected interfaces are the login POST, enrollment and assertion endpoints, settings, mail requests, attachments, Redis sessions, operator CLI and gateway. The principal assets are invitation tokens, key material, backend passwords, active sessions and message contents. The trust model includes unauthenticated browsers, different mailbox owners, authorized operators and custodians of persistent stores. The runtime, deployed JavaScript and proxy must be trusted.
+The tested flows showed no unauthorized mailbox access. The review did not assign a severity score to hypothetical attacks. The tests cannot establish how the system behaves on a compromised host.
 
-## Evidence and corrections
+## What the review covered
 
-| Control | Observation | Status |
+The review followed sign-in requests, enrollment and passkey verification, Settings, mail and attachments, Redis sessions, administrator commands and gateway checks. It considered access by signed-out visitors, other mailbox owners, operators and people who manage stored data.
+
+The assets at risk include invitation codes, encryption keys, mailbox passwords, active sessions and messages. The [security design](SECURITY.md) explains which components must remain trustworthy.
+
+## Findings and follow-up
+
+| Area | What developers found or changed | What the tests covered |
 |---|---|---|
-| Request metadata | The stock Apache access log included native request tokens from query strings and referrers. The image now uses method, path, status and time. The gateway strips the upstream referrer. | Corrected locally. Check the external proxy separately. |
-| Concurrent logout | Background mail requests could finish after the logout response. The old session index entry is now required at shutdown and the temporary login page gets a new session ID. | Regression tested through immediate sign-in after logout. |
-| Session revocation | Generation and active credential checks precede normal action dispatch. Removing a key deletes its indexed sessions. A durable account cleanup job survives cache failure. | Verified locally including interruption after assertion. |
-| Dependency failure | The private gateway requires a separate successful check before forwarding. | Missing plugin, unsupported authentication plugin, missing key and Redis outage tested. |
-| Storage separation | The test plugin dump and application access logs excluded the fixture password, invitation and intermediate. A sampled live session record contained no clear fixture password. | Sample-based only. Inspect real monitoring, backup and TLS termination separately. |
+| Access logs | Apache logged tokens in query strings and referrers. The image now logs method, path, status and time. The gateway removes the referrer before forwarding requests. | Local logs only. Check the external proxy separately. |
+| Logout | A background request could finish after logout. The plugin now checks the old session’s index entry at shutdown and gives the temporary login page a fresh session ID. | Immediate sign-in after logout. |
+| Revocation | The plugin checks the account generation and active passkey before processing a request. It removes sessions for deleted keys and queues reset cleanup in PostgreSQL. | Reset during sign-in, key deletion and cleanup after a Redis outage. |
+| Missing dependencies | The gateway checks readiness before it forwards traffic. | Missing plugin, unsupported authentication plugin, missing key and unavailable Redis. |
+| Stored data | A sample database export and application logs contained no test password, invitation or intermediate key value. A sampled session contained no readable test password. | Samples only. Check monitoring, backups and the HTTPS proxy at the deployment site. |
 
-These are control observations and hardening corrections. No demonstrated unauthorized mailbox access was found in the tested flows. No CVSS score is assigned to an unverified attack scenario.
+## Reproduce the checks
 
-## Reproduction and limits
+Follow the [GreenMail setup](../README.md#test-with-greenmail) and run `./tests/all.sh` from the repository root. The suite uses two test mailboxes, PHP, PostgreSQL, GreenMail and Chromium with virtual passkey devices.
 
-Use tests/run.sh for PostgreSQL and envelope tests, then tests/start.sh and tests/browser.sh for Chromium and the isolated mail stack. The tests use two test accounts, real PHP and PostgreSQL, browser-managed virtual authenticators and GreenMail. They do not prove security against a compromised host. Readiness is a necessary condition for access, not a substitute for reviewing each installed plugin.
+| Script | What it checks |
+|---|---|
+| [run.sh](../tests/run.sh) | Database transactions, password encryption and help settings |
+| [upgrade.sh](../tests/upgrade.sh) | Upstream schema differences and preservation of a sample profile |
+| [start.sh](../tests/start.sh) and [browser.sh](../tests/browser.sh) | Local webmail startup, browser flows, mail delivery and service failures |
 
-Before deployment, independently assess the envelope and auth design. Confirm the site's exact plugin versions, imported identity mappings, forwarding headers, mTLS policy, persistent secret permissions, backup controls, restore process, mobile/desktop device behavior, saved drafts around session expiry and upgrade path. The packaged release is intentionally restricted to 1.7.7. No claim of compatibility with another release is made.
+### Recorded results
 
-## Local verification record
+- **Initial review** — 34 database, encryption and help checks passed. The upstream 1.7.6 and 1.7.7 PostgreSQL schema files matched. A sample user kept the same ID and preferences after schema installation and repeated invitations. This test covers schema compatibility only.
+- **Initial browser run** — 23 checks passed on Roundcube 1.7.7. They covered Settings navigation, SMTP submission, IMAP attachment downloads, draft recovery, spare keys, deletion, changed passwords and IP addresses, missing keys, Redis failure and cleanup retries.
+- **Passkey provider follow-up** — 27 checks passed. The earlier build stopped before registration when a simulated provider returned a plain array of bytes. The updated client handled that response during creation and verification, rejected invalid bytes and requested a second prompt when creation returned no PRF result. The tests also checked autofill hints.
+- **Button update at `507f580`** — 33 browser checks passed. They included wizard navigation, clearing sensitive fields, replacement invitations, guided key management and automatic sign-out after deleting the current key. The user also reported successful enrollment in the manual pilot. Chromium simulations do not cover every Firefox and 1Password configuration.
+- **Deployment templates** — The Nginx template passed `nginx -t` with a test proxy address. The production Compose file passed `docker compose config` with placeholder values.
 
-On 2026-12-29 UTC, 34 PostgreSQL, encryption and help checks passed. The upgrade check found unchanged upstream 1.7.6 and 1.7.7 PostgreSQL schema files and preserved a synthetic user ID and preferences across schema installation and repeated issuance. This covers schema compatibility only. The 1.7.7 browser suite reported 23 passing checkpoints including verified SMTP submission to GreenMail, IMAP attachment download, saved draft recovery, sign-in with a second key, deletion, stale password, changed IP, key and Redis outages, actual Settings navigation and cleanup retry via the CLI. The edge Nginx template passed nginx -t with a fixture proxy address. The production Compose definition passed docker compose config validation with placeholders. No production rollout or independent assessment was performed.
+## Before production
 
-The follow-up browser suite passed 27 checkpoints, including a simulated plain byte array response on creation and assertion, missing creation-time PRF results requiring a second prompt, invalid byte rejection and enrollment autofill hints. The original build stopped before submitting registration with the simulated array. The simulation exercises the application code in Chromium. Firefox with the actual 1Password extension still requires a user test.
+- [ ] Ask an independent reviewer to assess the encryption layers, browser trust assumptions, sign-in and replay controls, concurrent requests, session expiry and revocation.
+- [ ] Verify the exact plugin versions and load order. Check each plugin’s behavior even when the gateway reports that the site is ready.
+- [ ] Check login mappings against existing profiles. Rehearse upgrades, backup restoration and resets on an isolated copy.
+- [ ] Verify forwarding headers, direct access restrictions, client certificate policy, secret permissions, logging and backup controls at the actual site.
+- [ ] Test supported desktop and mobile devices, including Firefox with 1Password. Check enrollment, spare keys, recovery and saved drafts across session expiry.
+- [ ] Repeat the [deployment checks](OPERATIONS.md#switch-the-site-to-passkeys) with the exact release. The current package supports Roundcube 1.7.7 only.
