@@ -1,0 +1,49 @@
+name: Dependency audit
+
+on:
+  pull_request:
+  merge_group:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+  schedule:
+    - cron: '23 5 * * *'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  composer:
+    name: PHP dependencies
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Check the plugin lockfile for security advisories
+        run: |
+          docker run --rm \
+            -v "$PWD/composer.json:/app/composer.json:ro" \
+            -v "$PWD/composer.lock:/app/composer.lock:ro" \
+            composer:2 --no-plugins --no-scripts --no-interaction audit --locked
+
+  npm:
+    name: Browser test dependencies
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Check the npm lockfile for security advisories
+        run: npm audit --prefix tests --package-lock-only --include=dev --ignore-scripts --audit-level=low

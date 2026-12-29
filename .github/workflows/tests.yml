@@ -1,0 +1,68 @@
+name: Tests
+
+on:
+  pull_request:
+  merge_group:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  integration:
+    name: PostgreSQL, migration and GreenMail
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Fetch and verify the Roundcube schema revisions
+        run: |
+          ROUNDCUBE_DIR="$RUNNER_TEMP/roundcubemail"
+          echo "ROUNDCUBE_DIR=$ROUNDCUBE_DIR" >> "$GITHUB_ENV"
+          git init -q --bare "$ROUNDCUBE_DIR"
+          git -C "$ROUNDCUBE_DIR" fetch --depth=1 --no-tags https://github.com/roundcube/roundcubemail.git \
+            refs/tags/1.7.6:refs/tags/1.7.6 refs/tags/1.7.7:refs/tags/1.7.7
+          test "$(git -C "$ROUNDCUBE_DIR" rev-parse '1.7.6^{commit}')" = 1a6635100bb18c7184441f9230a8379e6e7b3e39
+          test "$(git -C "$ROUNDCUBE_DIR" rev-parse '1.7.7^{commit}')" = 3b774bc6272db5eeb680a802d83eb75d86a6fbb6
+      - name: Test services and database permissions
+        run: ./tests/run.sh
+      - name: Rehearse the schema upgrade
+        run: ./tests/upgrade.sh
+      - name: Install the locked browser tools and Chromium
+        working-directory: tests
+        run: |
+          npm ci --ignore-scripts
+          ./node_modules/.bin/playwright install --with-deps --only-shell chromium
+      - name: Test webmail with GreenMail and virtual passkeys
+        run: |
+          ./tests/start.sh
+          ./tests/browser.sh
+      - name: Stop the disposable lab
+        if: always()
+        run: docker compose -f tests/integration.yaml down -v --remove-orphans
+
+  release:
+    name: Build and verify the plugin archive
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Build the archive and test the verifier
+        run: |
+          ./bin/package.sh
+          python3 -ISB tests/release.py "dist/passkeys-$(git rev-parse HEAD).tar.gz"

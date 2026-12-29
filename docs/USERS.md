@@ -4,6 +4,8 @@ Already enrolled? Select **Sign in with a passkey**, choose your mailbox and app
 
 If you cannot sign in, see [Get help](#get-help).
 
+<img src="screenshots/login.png" width="300" alt="Roundcube sign-in screen with buttons to sign in or enroll using an invitation">
+
 ## Enroll for the first time
 
 You need a current invitation from your administrator, your mailbox password and a compatible device or password manager. It must be able to verify your identity and support a passkey feature called PRF. If you are unsure which devices work, ask your administrator.
@@ -14,11 +16,19 @@ Open the webmail address your administrator gave you. Select **Enroll using an i
 2. **Create** — Check the mailbox and passkey name. Use **Back** to change them. Enter your invitation code and mailbox password. Select **Create passkey**. Follow the prompts to save the passkey. Your device may ask you to confirm again.
 3. **Sign in** — When you see **Passkey saved**, select **Continue to sign in** within two minutes. Choose the passkey you just saved and approve the request for your webmail site. Your mailbox opens when sign-in succeeds.
 
+| 1. Mailbox | 2. Create | 3. Sign in |
+|:---:|:---:|:---:|
+| ![Enter your mailbox and a name for the key](screenshots/enroll.png) | ![Check the details and enter your invitation code and mailbox password](screenshots/create.png) | ![Passkey saved. Select Continue to sign in](screenshots/saved.png) |
+
+The example shows `localhost` because it uses a test site. Check that your prompt shows your own webmail address.
+
 Each invitation works once. If setup stops after webmail accepts your invitation, [ask for a new one](#get-help). A saved passkey only works after you finish verification.
 
 ## Manage your passkeys
 
 Open **Settings → Passkeys**. **Current session** marks the passkey you used to sign in. The list shows when you created each key and last used it, in your browser’s time zone. Verifying a change also counts as use. Several devices can share the same IP address.
+
+![Passkeys with creation dates, last use, IP addresses and actions for each key](screenshots/settings.png)
 
 ### Add a spare
 

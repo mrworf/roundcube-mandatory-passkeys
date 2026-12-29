@@ -1,5 +1,8 @@
 # Mandatory passkeys for Roundcube
 
+[![Tests](https://github.com/mrworf/roundcube-mandatory-passkeys/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/mrworf/roundcube-mandatory-passkeys/actions/workflows/tests.yml)
+[![Dependency audit](https://github.com/mrworf/roundcube-mandatory-passkeys/actions/workflows/dependencies.yml/badge.svg?branch=main)](https://github.com/mrworf/roundcube-mandatory-passkeys/actions/workflows/dependencies.yml)
+
 **Mandatory passkeys are ready to use with Roundcube 1.7.7.** Everyone signs in to webmail with a passkey. A mailbox password alone cannot open Roundcube.
 
 If you use webmail, [enroll with your administrator’s invitation](docs/USERS.md#enroll-for-the-first-time). You’ll need your mailbox password for setup and a device or password manager that supports the WebAuthn PRF extension. Once you’ve signed in, [add a spare passkey](docs/USERS.md#add-a-spare) so you can get back in if you lose a device.
@@ -13,6 +16,18 @@ The [Docker Compose setup](deploy/compose.yaml) uses the Roundcube 1.7.7 Apache 
 3. [Switch the site to passkeys](docs/OPERATIONS.md#switch-the-site-to-passkeys) and [send invitations](docs/OPERATIONS.md#issue-an-invitation-or-reset-access). Existing users keep their preferences and address books. Everyone needs an invitation the first time.
 
 This protects Roundcube webmail. Direct IMAP and SMTP access still follows your mail server’s rules. See [how the plugin protects mailbox passwords](docs/SECURITY.md#how-the-plugin-protects-the-mailbox-password).
+
+## Screenshots
+
+| Sign in | Name your passkey | Create your passkey |
+|:---:|:---:|:---:|
+| ![Roundcube offers passkey sign-in, invitation enrollment and help](docs/screenshots/login.png) | ![The first enrollment step shows a sample mailbox and the name Personal laptop](docs/screenshots/enroll.png) | ![The second step asks for the invitation code and mailbox password](docs/screenshots/create.png) |
+
+After you save your first passkey, [sign in with it to finish enrollment](docs/USERS.md#enroll-for-the-first-time).
+
+In **Settings → Passkeys**, you can add a spare, rename or delete a key, and check when and where you last used it. **Current session** marks the key you used to sign in.
+
+![Passkey settings with Personal laptop marked as current and Travel key listed as a spare](docs/screenshots/settings.png)
 
 ## Quick links
 
@@ -29,6 +44,13 @@ This protects Roundcube webmail. Direct IMAP and SMTP access still follows your 
 | Assess security | [Design choices](docs/SECURITY.md#why-choose-this-design) and [review record](docs/REVIEW.md) |
 
 The plugin’s only direct third-party PHP package is [lbuchs/webauthn](https://github.com/lbuchs/WebAuthn) (MIT). The project has yet to choose a license for its own code.
+
+## Automated checks
+
+GitHub runs both workflows on pull requests, merge queue changes, pushes to `main` and tags starting with `v`. You can also start either workflow from the **Actions** tab.
+
+- The [Tests workflow](.github/workflows/tests.yml) checks database permissions, upgrades, sign-in and mail delivery with GreenMail. It also builds the plugin archive and tests the release verifier.
+- The [Dependency audit workflow](.github/workflows/dependencies.yml) checks the PHP packages in `composer.lock` and the browser test tools in `tests/package-lock.json` for known vulnerabilities. It runs daily as well, so new advisories can surface between code changes.
 
 ## Test with GreenMail
 
