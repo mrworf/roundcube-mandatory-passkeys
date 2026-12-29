@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Exercise the offline verifier on copies of a freshly built archive."""
 import hashlib
 import io
@@ -46,6 +47,14 @@ with tempfile.TemporaryDirectory() as folder:
 
     candidate({}, '0' * 40)
     check('stale revision', copy, 'Embedded release revision')
+    candidate({'passkeys/LICENSE': None})
+    check('missing project license', copy, 'Plugin files differ')
+    candidate({'passkeys/LICENSE': b'changed'})
+    check('changed project license', copy, 'Plugin files differ')
+    for vendor in ('composer', 'lbuchs/webauthn'):
+        name = f'vendor/{vendor}/LICENSE'
+        candidate({'passkeys/' + name: None})
+        check('missing ' + name, copy, 'Missing required file ' + name)
     candidate({'passkeys/src/Audit.php': None})
     check('missing source file', copy, 'Plugin files differ')
     candidate({'passkeys/client.js': b'changed'})

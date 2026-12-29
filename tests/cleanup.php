@@ -1,4 +1,5 @@
 <?php
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Synthetic session records in the disposable unit suite only.
 use MandatoryPasskeys\Audit;
 use MandatoryPasskeys\Sessions;

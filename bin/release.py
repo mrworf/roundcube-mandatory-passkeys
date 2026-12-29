@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Build or verify the passkey plugin against the current Git commit."""
 import argparse
 import gzip
@@ -12,7 +13,7 @@ import tarfile
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
-INPUTS = ('bin/passkeys.php', 'src', 'localization', 'composer.json', 'composer.lock',
+INPUTS = ('LICENSE', 'bin/passkeys.php', 'src', 'localization', 'composer.json', 'composer.lock',
           'passkeys.php', 'client.js', 'style.css')
 LIMIT = 32 * 1024 * 1024
 
@@ -74,7 +75,7 @@ def inspect(archive, commit):
     installed = dependencies(json.loads(files['vendor/composer/installed.json'])['packages'])
     if installed != locked:
         raise ValueError('Installed packages differ from composer.lock.')
-    for name in ('vendor/autoload.php', 'vendor/lbuchs/webauthn/LICENSE',
+    for name in ('vendor/autoload.php', 'vendor/composer/LICENSE', 'vendor/lbuchs/webauthn/LICENSE',
                  'vendor/lbuchs/webauthn/src/WebAuthn.php'):
         if not files.get(name):
             raise ValueError('Missing required file ' + name)

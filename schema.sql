@@ -1,3 +1,4 @@
+-- SPDX-License-Identifier: GPL-3.0-or-later
 BEGIN;
 CREATE EXTENSION IF NOT EXISTS pgcrypto;
 CREATE TABLE mp_account (

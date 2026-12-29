@@ -1,4 +1,5 @@
 <?php
+// SPDX-License-Identifier: GPL-3.0-or-later
 http_response_code(503);
 // Run before Roundcube's shutdown handler, including early exits during bootstrap.
 // Only this internal request is disposable. Never write a readiness session.

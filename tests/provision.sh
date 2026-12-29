@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
 # Only for the two local test stacks. Their PostgreSQL volumes are tmpfs.
 set -eu
 cd "$(dirname "$0")"

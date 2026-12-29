@@ -1,5 +1,6 @@
 # Mandatory passkeys for Roundcube
 
+[![License: GPL-3.0-or-later](https://img.shields.io/badge/license-GPL--3.0--or--later-blue.svg)](LICENSE)
 [![Tests](https://github.com/mrworf/roundcube-mandatory-passkeys/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/mrworf/roundcube-mandatory-passkeys/actions/workflows/tests.yml)
 [![Dependency audit](https://github.com/mrworf/roundcube-mandatory-passkeys/actions/workflows/dependencies.yml/badge.svg?branch=main)](https://github.com/mrworf/roundcube-mandatory-passkeys/actions/workflows/dependencies.yml)
 
@@ -42,8 +43,6 @@ In **Settings → Passkeys**, you can add a spare, rename or delete a key, and c
 | Check a real mail server from a local installation | [Manual test](#test-with-a-real-mailbox) |
 | Understand why webmail still needs a password | [How passkeys and the mail server work together](docs/SECURITY.md) |
 | Assess security | [Design choices](docs/SECURITY.md#why-choose-this-design) and [review record](docs/REVIEW.md) |
-
-The plugin’s only direct third-party PHP package is [lbuchs/webauthn](https://github.com/lbuchs/WebAuthn) (MIT). The project has yet to choose a license for its own code.
 
 ## Automated checks
 
@@ -138,3 +137,9 @@ To stop the local test site and **delete its local Compose volumes**, run the fo
 ```sh
 docker compose -f tests/integration.yaml -f tests/real.yaml down -v
 ```
+
+## License
+
+You can use, modify and redistribute this project’s original code under the [GNU General Public License](LICENSE), version 3 or any later version (`GPL-3.0-or-later`). The software comes without warranty.
+
+The plugin’s only direct PHP dependency is [lbuchs/webauthn](https://github.com/lbuchs/WebAuthn). The release archive includes the MIT license notices for that library and the Composer autoloader. [Roundcube](https://roundcube.net/license/) retains its own license.

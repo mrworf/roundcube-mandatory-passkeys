@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 import {chromium} from 'playwright';
 import {execFileSync} from 'node:child_process';
 import {writeFileSync,unlinkSync,renameSync} from 'node:fs';

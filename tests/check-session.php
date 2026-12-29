@@ -1,4 +1,5 @@
 <?php
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Run inside the isolated test container. Do not emit session contents.
 require '/var/www/html/plugins/passkeys/vendor/autoload.php';
 $redis = new Redis();

@@ -1,4 +1,5 @@
 <?php
+// SPDX-License-Identifier: GPL-3.0-or-later
 declare(strict_types=1);
 
 // Use the operator's exact hostname for both the TLS connection and mailbox identity.

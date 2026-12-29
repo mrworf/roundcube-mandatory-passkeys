@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 name: mandatory-webmail
 x-hosts: &hosts
   MP_WEB_HOST: ${MP_WEB_HOST:?Set the public webmail hostname}

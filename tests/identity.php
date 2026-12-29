@@ -1,4 +1,5 @@
 <?php
+// SPDX-License-Identifier: GPL-3.0-or-later
 use MandatoryPasskeys\Mailbox;
 
 $env = ['LOGIN_LC', 'MAILBOX_FORMAT', 'MAILBOX_DOMAIN', 'MAILBOX_DOMAIN_FORCED'];

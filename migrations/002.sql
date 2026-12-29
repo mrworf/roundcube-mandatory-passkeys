@@ -1,3 +1,4 @@
+-- SPDX-License-Identifier: GPL-3.0-or-later
 -- Apply once to an existing v1 installation, with the old worker stopped.
 BEGIN;
 ALTER TABLE mp_cleanup DROP CONSTRAINT mp_cleanup_pkey,

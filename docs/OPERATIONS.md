@@ -218,8 +218,10 @@ python3 -ISB tests/release.py "$archive"
 
 The build packages only the mandatory passkey plugin, its administrator command and its locked PHP dependency. It writes a compressed archive, a `.sha256` checksum and a `.manifest.json` file under `dist/`. Keep the three files together. The manifest lists the full Git revision, dependency version and references, the archive checksum and a SHA-256 hash for every file.
 
+Keep the license files with the plugin when you redistribute it. The verifier compares the [project license](../LICENSE) (`GPL-3.0-or-later`) with the selected commit and checks that the MIT notices for Composer and `lbuchs/webauthn` are present.
+
 To verify an existing release offline, use a clean checkout of the intended commit and run the `--verify` command with the path to the archive. Verification needs Git and Python. It reads the archive without unpacking or running its contents. The test command checks that altered copies fail. It leaves the original release intact.
 
 **Stop if verification fails.** Obtain a fresh copy from the trusted build or rebuild from the intended commit. A checksum alone can match an older release. The manifest is unsigned. Keep a trusted copy of it to check vendor file hashes independently of the download.
 
-Deploy the plugin with the matching gateway, settings and schema. The archive alone cannot block traffic if the plugin is missing. This check covers only the mandatory passkey plugin. The project has yet to choose a license for its own code.
+Deploy the plugin with the matching gateway, settings and schema. The archive alone cannot block traffic if the plugin is missing. This check covers only the mandatory passkey plugin.

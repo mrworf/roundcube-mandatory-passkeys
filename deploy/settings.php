@@ -1,4 +1,5 @@
 <?php
+// SPDX-License-Identifier: GPL-3.0-or-later
 $hostname = require '/opt/mp-host.php';
 $mailHost = $hostname('MP_MAIL_HOST');
 return (require '/opt/mp-database.php') + [

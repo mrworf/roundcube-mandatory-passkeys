@@ -1,4 +1,5 @@
 <?php
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Manual testing only. No automation points to this service.
 $hostname = require '/opt/mp-host.php';
 $mailHost = $hostname('MP_MAIL_HOST');

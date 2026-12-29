@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
 # Run after Roundcube and plugin migrations. Never put a password in argv or SQL logs.
 set -eu
 cd "$(dirname "$0")"

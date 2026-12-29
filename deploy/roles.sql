@@ -1,3 +1,4 @@
+-- SPDX-License-Identifier: GPL-3.0-or-later
 -- Run as the cluster administrator in a dedicated Roundcube database.
 -- Existing roles must be dedicated to this installation.
 BEGIN;

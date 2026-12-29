@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 FROM composer:2 AS build
 WORKDIR /extension
 COPY composer.* ./
@@ -5,7 +6,7 @@ RUN composer install --ignore-platform-req=ext-pdo_pgsql --no-dev --no-interacti
 COPY bin/passkeys.php bin/
 COPY localization localization
 COPY src src
-COPY passkeys.php client.js style.css ./
+COPY LICENSE passkeys.php client.js style.css ./
 FROM roundcube/roundcubemail:1.7.7-apache@sha256:b8aacdf414af64f9d5dd457189fbbca24421f85560a03113ccb22289cc9b595d
 COPY --from=build /extension /usr/src/roundcubemail/plugins/passkeys
 COPY deploy/check.php /opt/check.php

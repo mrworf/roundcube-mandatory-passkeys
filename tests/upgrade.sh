@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
 # Use an isolated database and a read-only tag from the independent upstream checkout.
 set -eu
 cd "$(dirname "$0")"

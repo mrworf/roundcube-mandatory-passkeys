@@ -1,4 +1,5 @@
 <?php
+// SPDX-License-Identifier: GPL-3.0-or-later
 $policy = require getenv('PASSKEYS_CONFIG');
 // Read the runtime secret from tmpfs. Keep it out of generated configuration files.
 $config['db_dsnw'] = $policy['roundcube_dsn'];
