@@ -43,8 +43,7 @@ async function client(prf=true, format='native') {
     await page.goto(origin);
     return {page,cdp,authenticatorId,logins};
 }
-async function fill({page},user,password) {
-    const token=issue(user);
+async function fill({page},user,password,token=issue(user)) {
     await page.locator('summary').first().click();
     for (const [field,value] of Object.entries({mailbox:user+'@example.org',name:user+' main',invitation:token,password})) {
         await page.fill('#mp-'+field,value);
@@ -79,7 +78,15 @@ try {
     },{action,fields});
     assert.equal(await tryPost(check,'login',{_user:'lee@example.org',_pass:'orchid'}),403);
     assert.equal(await tryPost(check,'plugin.mp-challenge',{_token:'invalid'}),403);
-    await fill(unsupported,'lee','orchid');
+    const previous=issue('lee');
+    const replacement=issue('lee');
+    assert.equal(await tryPost(check,'plugin.mp-begin',{
+        mailbox:'lee@example.org',password:'orchid',invitation:previous
+    }),403);
+    const accepted=check.waitForResponse(r=>r.url().endsWith('plugin.mp-begin'));
+    await fill(unsupported,'lee','orchid',replacement);
+    assert.equal((await accepted).status(),200);
+    console.log('PASS reissuing an invitation rejects the old code and accepts the new one');
     await check.waitForFunction(()=>document.querySelector('#mp-status').textContent.includes('PRF'));
     console.log('PASS help, password denial, invalid CSRF and unsupported PRF');
     assert.ok(await check.locator('#mp-status').isVisible());
