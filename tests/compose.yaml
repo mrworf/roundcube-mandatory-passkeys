@@ -1,0 +1,29 @@
+name: mandatory-enrollment-tests
+services:
+  store:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_PASSWORD: disposable
+    tmpfs: [/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres"]
+      interval: 1s
+      retries: 40
+  suite:
+    build:
+      context: ..
+      dockerfile: tests/Dockerfile
+    depends_on:
+      store:
+        condition: service_healthy
+    environment:
+      PASSKEYS_CONFIG: /suite/tests/config.php
+    volumes:
+      - ../src:/suite/src:ro
+      - ../bin:/suite/bin:ro
+      - ../tests:/suite/tests:ro
+      - ../schema.sql:/suite/schema.sql:ro
+    command: ["tests/run.php"]
+networks:
+  default:
+    internal: true

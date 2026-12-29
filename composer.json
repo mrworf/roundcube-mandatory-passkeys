@@ -1,0 +1,12 @@
+{
+    "name": "mrworf/roundcube-mandatory-passkeys",
+    "description": "Administrator-approved passwordless access for Roundcube",
+    "require": {
+        "php": "^8.2",
+        "ext-pdo_pgsql": "*",
+        "ext-mbstring": "*",
+        "ext-sodium": "*",
+        "lbuchs/webauthn": "^2.2"
+    },
+    "autoload": {"psr-4": {"MandatoryPasskeys\\": "src/"}}
+}

@@ -1,0 +1,46 @@
+<?php
+declare(strict_types=1);
+
+namespace MandatoryPasskeys;
+
+use InvalidArgumentException;
+
+final readonly class Mailbox
+{
+    private function __construct(public string $backend, public string $login) {}
+
+    /** Resolve a single fixed backend. Never pick the first host from a list. */
+    public static function resolve(array $config, string $input): self
+    {
+        $backend = $config['imap_host'] ?? null;
+        $domain = $config['username_domain'] ?? '';
+        $mode = $config['passkeys_login_format'] ?? null;
+        $case = $config['login_lc'] ?? 2;
+        if (!is_string($backend) || !preg_match('~^(?:ssl|imaps|tls)://([a-z0-9.-]+):([1-9][0-9]{0,4})$~iD', $backend, $host)
+            || (int)$host[2] > 65535 || !filter_var($host[1], FILTER_VALIDATE_DOMAIN, FILTER_FLAG_HOSTNAME)
+            || !is_string($domain) || !in_array($case, [0, 1, 2, true, false], true)
+            || !empty($config['user_aliases']) || !in_array($mode, ['local', 'email'], true)) {
+            throw new InvalidArgumentException('Unsupported or ambiguous Roundcube configuration');
+        }
+
+        $parts = explode('@', $input);
+        if (count($parts) > 2 || !preg_match('/^[A-Za-z0-9_+.-]+$/D', $parts[0])
+            || !filter_var($parts[0].'@example.org', FILTER_VALIDATE_EMAIL)) {
+            throw new InvalidArgumentException('Invalid mailbox');
+        }
+        $local = ($case === 2 || $case === true) ? strtolower($parts[0]) : $parts[0];
+        if ($mode === 'local') {
+            if (isset($parts[1]) || $domain !== '') {
+                throw new InvalidArgumentException('Expected a local username without a domain');
+            }
+            return new self(strtolower($backend), $local);
+        }
+
+        $suffix = $parts[1] ?? $domain;
+        if ($suffix === '' || !filter_var($local.'@'.$suffix, FILTER_VALIDATE_EMAIL)
+            || (!empty($config['username_domain_forced']) && strcasecmp($suffix, $domain) !== 0)) {
+            throw new InvalidArgumentException('Missing or conflicting mailbox domain');
+        }
+        return new self(strtolower($backend), $local.'@'.($case ? strtolower($suffix) : $suffix));
+    }
+}
