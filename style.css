@@ -16,6 +16,9 @@
 .mp [hidden] { display:none !important; }
 #mp-progress { overflow-wrap:anywhere; }
 #mp-progress button { white-space:normal; }
+.mp .mp-navigation { display:flex; gap:.6rem; }
+.mp .mp-navigation button { flex:1; margin-top:.6rem; }
+#mp-secrets[hidden] + .mp-navigation #mp-back { display:none; }
 #mp-heading { font-size:1.4rem; margin-bottom:.75rem; }
 #mp-instructions { margin-bottom:1rem; }
 .mp .mp-busy { display:flex; align-items:center; gap:.75rem; }

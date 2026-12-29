@@ -211,7 +211,7 @@ final class passkeys extends rcube_plugin
         $content = <<<'HTML'
         <section class="mp">
           <button type="button" id="mp-sign" class="btn btn-primary btn-block">Sign in with a passkey</button>
-          <button type="button" id="mp-fields" class="btn btn-link btn-block">Enroll using an invitation</button>
+          <button type="button" id="mp-fields" class="btn btn-secondary btn-block">Enroll using an invitation</button>
           <div id="mp-progress" hidden>
             <ol class="mp-steps" aria-label="Enrollment progress" id="mp-step">
               <li>Mailbox</li><li>Create</li><li>Sign in</li>
@@ -227,9 +227,11 @@ final class passkeys extends rcube_plugin
               <label>Invitation code<input data-1p-ignore autocomplete="off" class="form-control" id="mp-invitation" type="password"></label>
               <label>Mailbox password<input data-1p-ignore autocomplete="off" class="form-control" id="mp-password" type="password"></label>
               <button type="button" class="btn btn-primary btn-block" id="mp-enroll">Create passkey</button>
-              <button type="button" class="btn btn-link" id="mp-back">Back</button>
             </div>
-            <button type="button" class="btn btn-link" id="mp-cancel">Cancel</button>
+            <div class="mp-navigation">
+              <button type="button" class="btn btn-secondary" id="mp-back">Back</button>
+              <button type="button" class="btn btn-secondary" id="mp-cancel">Cancel</button>
+            </div>
             <button type="button" id="mp-continue" hidden class="btn btn-primary btn-block" aria-describedby="mp-instructions">Continue to sign in</button>
           </div>
           <div role="status" aria-live="polite" id="mp-status"></div>
@@ -268,7 +270,7 @@ final class passkeys extends rcube_plugin
                 $html .= '<td>'.($key[$field] ? '<time datetime="'.date(DATE_ATOM,strtotime($key[$field])).'"></time>' : 'Never').'</td>';
             }
             $html .= '<td>'.htmlspecialchars($key['last_used_ip'] ?? '—').'</td><td>
-                <button type="button" data-op="rename">Rename</button> <button type="button" data-op="delete">Delete</button></td></tr>';
+                <button type="button" class="btn btn-secondary btn-sm" data-op="rename">Rename</button> <button type="button" class="btn btn-danger btn-sm" data-op="delete">Delete</button></td></tr>';
         }
         $html .= <<<'HTML'
         </tbody></table>
@@ -286,7 +288,7 @@ final class passkeys extends rcube_plugin
           </div>
           <div class="mp-actions">
             <button type="button" id="mp-flow-next" class="btn btn-primary"></button>
-            <button type="button" id="mp-flow-cancel" class="btn btn-link">Cancel</button>
+            <button type="button" id="mp-flow-cancel" class="btn btn-secondary">Cancel</button>
           </div>
         </section>
         <div role="status" aria-live="polite" id="mp-status"></div>
