@@ -211,13 +211,20 @@ final class passkeys extends rcube_plugin
         $content = <<<'HTML'
         <section class="mp">
           <button type="button" id="mp-sign" class="btn btn-primary btn-block">Sign in with a passkey</button>
-          <details><summary>Enroll using an invitation</summary>
+          <details id="mp-fields"><summary>Enroll using an invitation</summary>
             <label>Mailbox<input data-1p-ignore autocomplete="off" class="form-control" id="mp-mailbox"></label>
             <label>Invitation<input data-1p-ignore autocomplete="off" class="form-control" id="mp-invitation" type="password"></label>
             <label>Mailbox password<input data-1p-ignore autocomplete="off" class="form-control" id="mp-password" type="password"></label>
             <label>Passkey name<input data-1p-ignore autocomplete="off" class="form-control" id="mp-name" maxlength="128"></label>
-            <button type="button" class="btn btn-secondary" id="mp-enroll">Create passkey</button>
+            <p id="mp-preview">First save your passkey. Then sign in with it to open your mailbox.</p>
+            <button type="button" class="btn btn-secondary btn-block" id="mp-enroll" aria-describedby="mp-preview">Create passkey</button>
           </details>
+          <div id="mp-progress" hidden>
+            <div id="mp-step"></div>
+            <h2 id="mp-heading" tabindex="-1"></h2>
+            <p id="mp-instructions"></p>
+            <button type="button" id="mp-continue" hidden class="btn btn-primary btn-block" aria-describedby="mp-instructions">Continue to sign in</button>
+          </div>
           <div role="status" aria-live="polite" id="mp-status"></div>
           <noscript>JavaScript and a PRF-capable passkey are required.</noscript>
         HTML;

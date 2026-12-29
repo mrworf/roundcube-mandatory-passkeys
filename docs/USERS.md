@@ -5,7 +5,7 @@ You need your mailbox password once, a current invitation from your administrato
 1. Open the webmail address your administrator gave you. Select **Enroll using an invitation**.
 2. Enter your mailbox login in its usual format. Paste the invitation, enter your mailbox password and give your passkey a recognizable name.
 3. Select **Create passkey**. Confirm the browser prompt. Some devices prompt again to finish protecting the key.
-4. Verify the new passkey when prompted to sign in. Registration alone cannot open mail.
+4. When you see **Passkey saved**, select **Continue to sign in** within two minutes. Choose the key you just created and approve the sign-in for your webmail site. Decline unexpected prompts. Your mailbox opens after verification.
 5. Next time choose **Sign in with a passkey** and select the appropriate account.
 
 If your browser closes, registration fails after password verification, or you lose the enrollment session, request a fresh invitation. Each new invitation immediately revokes all old keys and sessions for that mailbox.

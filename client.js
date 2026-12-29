@@ -41,10 +41,12 @@
         }
     }
 
-    async function prove(options) {
+    async function prove(options, report) {
         const publicKey = PublicKeyCredential.parseRequestOptionsFromJSON(options);
         publicKey.extensions = prf;
+        report?.('Waiting for your passkey…');
         const assertion = await navigator.credentials.get({publicKey});
+        report?.('Verifying your passkey…');
         const key = await outerKey(assertion, 'decrypt');
         const {clientDataJSON, authenticatorData, signature, userHandle} = assertion.response;
         const result = await request('assert', {
@@ -103,11 +105,60 @@
         status.scrollIntoView({block:'nearest'});
     }
 
+    function progress(message) {
+        element('status').classList.toggle('mp-busy', Boolean(message));
+        show(message);
+    }
+
+    function loginScreen(busy) {
+        element('sign').hidden = busy;
+        element('fields').hidden = busy;
+        if (!busy) element('status').classList.remove('mp-busy');
+    }
+
+    function enrollmentScreen(active) {
+        loginScreen(active);
+        element('progress').hidden = !active;
+        element('continue').hidden = true;
+        if (active) {
+            element('step').textContent = 'Step 1 of 2';
+            element('heading').textContent = 'Create your passkey';
+            element('instructions').textContent = 'Save the passkey in your browser or password manager. You may be asked to confirm it again during setup.';
+            element('heading').focus();
+        }
+    }
+
+    function confirmSignIn(options) {
+        const next = element('continue');
+        const site = options.rpId || location.hostname;
+        progress('');
+        element('step').textContent = 'Step 2 of 2';
+        element('heading').textContent = 'Passkey saved';
+        element('instructions').textContent = 'To open your mailbox, continue within two minutes and choose your new passkey. Approve the sign-in only if the prompt shows ' + site + '.';
+        next.hidden = false;
+        next.focus();
+        return new Promise((resolve, reject) => {
+            // The assertion challenge already exists. Keep its server deadline.
+            const timer = setTimeout(() => {
+                next.onclick = null;
+                reject(Error('Sign-in expired'));
+            }, Math.min(options.timeout || 120000, 120000));
+            next.onclick = () => {
+                clearTimeout(timer);
+                next.onclick = null;
+                next.hidden = true;
+                element('heading').textContent = 'Sign in with your new passkey';
+                element('instructions').textContent = 'Choose the passkey you just saved and approve the sign-in for ' + site + '.';
+                resolve();
+            };
+        });
+    }
+
     function attach(button, callback) {
         button.addEventListener('click', async event => {
             event.preventDefault();
             button.disabled = true;
-            show('Follow your authenticator’s instructions.');
+            if (!element('sign')) show('Follow your authenticator’s instructions.');
             try {
                 await callback();
             } catch (error) {
@@ -125,6 +176,9 @@
                 } else if (error.message === 'Missing name or browser support') {
                     message = 'Enter a passkey name and use a browser that supports WebAuthn.';
                 }
+                if (error.message === 'Sign-in expired') message = 'The sign-in request expired.';
+                if (button.id === 'mp-sign') loginScreen(false);
+                if (button.id === 'mp-enroll') enrollmentScreen(false);
                 if (button.id === 'mp-enroll' && button.dataset.redeemed) {
                     message += ' Enrollment is incomplete. Request a fresh invitation before trying again.';
                 }
@@ -137,19 +191,31 @@
 
     document.addEventListener('DOMContentLoaded', () => {
         if (element('sign')) {
-            attach(element('sign'), async () => signIn(await prove((await request('challenge')).options)));
+            attach(element('sign'), async () => {
+                loginScreen(true);
+                progress('Starting sign-in…');
+                const {options} = await request('challenge');
+                const inner = await prove(options, progress);
+                progress('Opening your mailbox…');
+                signIn(inner);
+            });
             attach(element('enroll'), async () => {
                 delete element('enroll').dataset.redeemed;
                 const name = element('name').value.trim();
                 if (!name || !window.PublicKeyCredential?.parseCreationOptionsFromJSON) throw Error('Missing name or browser support');
+                enrollmentScreen(true);
+                progress('Checking your invitation and mailbox password…');
                 const pending = request('begin', {mailbox:element('mailbox').value,
                     password:element('password').value, invitation:element('invitation').value.trim()});
                 element('password').value = element('invitation').value = '';
                 const setup = await pending;
                 element('enroll').dataset.redeemed = 'yes';
+                progress('Follow the prompt to save your passkey. You’ll sign in with it next.');
                 const {options} = await create(setup, name);
-                element('status').textContent = 'Verify your new passkey to sign in.';
-                signIn(await prove(options));
+                await confirmSignIn(options);
+                const inner = await prove(options, progress);
+                progress('Opening your mailbox…');
+                signIn(inner);
             });
             return;
         }

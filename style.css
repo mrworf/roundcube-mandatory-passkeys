@@ -13,3 +13,23 @@
 .task-login #layout-content:has(.mp) { overflow-y:auto; }
 .task-login:has(.mp details[open]) #logo { top:2vh; }
 .task-login #login-form:has(.mp details[open]) { top:4vh; padding-bottom:2rem; }
+.mp [hidden] { display:none !important; }
+#mp-progress { overflow-wrap:anywhere; }
+#mp-step { color:#007fa4; font-weight:600; margin-bottom:.5rem; }
+#mp-heading { font-size:1.4rem; margin-bottom:.75rem; }
+#mp-instructions, #mp-preview { margin-bottom:1rem; }
+#mp-continue { white-space:normal; }
+.mp .mp-busy { display:flex; align-items:center; gap:.75rem; }
+.mp .mp-busy::before {
+    content:"";
+    flex:0 0 1.2rem;
+    height:1.2rem;
+    border:2px solid currentColor;
+    border-right-color:transparent;
+    border-radius:50%;
+    animation:mp-spin .8s linear infinite;
+}
+@keyframes mp-spin { to { transform:rotate(360deg); } }
+@media (prefers-reduced-motion:reduce) {
+    .mp .mp-busy::before { animation:none; }
+}

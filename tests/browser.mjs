@@ -54,6 +54,13 @@ async function fill({page},user,password) {
 async function enroll(client,user,password) {
     const {page}=client;
     await fill(client,user,password);
+    await page.locator('#mp-continue').waitFor();
+    assert.equal(await page.locator('#mp-heading').innerText(),'Passkey saved');
+    assert.match(await page.locator('#mp-instructions').innerText(),/localhost/);
+    assert.equal(await page.locator('#mp-fields').isVisible(),false);
+    assert.equal(await page.locator('#mp-sign').isVisible(),false);
+    assert.equal(client.logins.length,0);
+    await page.click('#mp-continue');
     await page.waitForURL(/_task=mail/);
     console.log('PASS enrolled and signed in',user);
 }
@@ -169,9 +176,38 @@ try {
     const firstCookies=await page.context().cookies();
     await page.context().clearCookies();
     await page.goto(origin);
+    const progress=page.locator('#mp-status.mp-busy');
+    await page.evaluate(()=>{
+        navigator.credentials.get=()=>{
+            delete navigator.credentials.get;
+            return new Promise((resolve,reject)=>{
+                window.cancelPrompt=()=>reject(new DOMException('Canceled','NotAllowedError'));
+            });
+        };
+    });
     await page.click('#mp-sign');
+    await progress.filter({hasText:'Waiting for your passkey'}).waitFor();
+    assert.equal(await progress.evaluate(el=>getComputedStyle(el,'::before').animationName),'mp-spin');
+    await page.evaluate(()=>window.cancelPrompt());
+    await page.locator('#mp-status.mp-error').filter({hasText:'canceled'}).waitFor();
+    assert.ok(await page.locator('#mp-sign').isVisible());
+    console.log('PASS prompt spinner and cancellation');
+
+    await page.route('**/*plugin.mp-challenge',route=>route.fulfill({status:403}),{times:1});
+    await page.click('#mp-sign');
+    await page.locator('#mp-status.mp-error').waitFor();
+    assert.ok(await page.locator('#mp-sign').isEnabled());
+    assert.equal(await progress.count(),0);
+    let release;
+    const pause=new Promise(resolve=>{release=resolve});
+    await page.route('**/*plugin.mp-assert',async route=>{await pause; await route.continue()},{times:1});
+    await page.click('#mp-sign');
+    await progress.filter({hasText:'Verifying your passkey'}).waitFor();
+    assert.equal(await page.locator('#mp-sign').isVisible(),false);
+    assert.equal(await page.locator('#mp-fields').isVisible(),false);
+    release();
     await page.waitForURL(/_task=mail/);
-    console.log('PASS repeat login with spare');
+    console.log('PASS sign-in progress, recovery and repeat login with spare');
     await page.goto(origin+'/?_task=settings&_action=plugin.passkeys');
     await page.locator('[data-op=delete]').first().click();
     await page.locator('[data-key]').nth(1).waitFor({state:'detached'});
