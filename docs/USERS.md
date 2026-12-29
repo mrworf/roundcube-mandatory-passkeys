@@ -22,7 +22,11 @@ Start each new prompt within two minutes. A key saved to your device cannot sign
 
 The list shows creation and last successful use in your browser’s time zone. Successful management verifications also count as use. The IP can be a shared network address. The current-session marker identifies the key used at sign-in.
 
-Rename a key to change its webmail label. To delete one, confirm using a different working key. Deletion ends webmail sessions that used that key. You must keep at least one verified key. To remove an unwanted copy from your device, use your device's passkey manager separately.
+Choose **Rename**, edit the webmail label and select **Continue**. Review both names, then select **Verify and rename** and approve with any passkey for this mailbox. The label in your passkey manager stays the same.
+
+Choose **Delete** to see which sessions will end. Select **Continue**, then **Verify and delete** and approve with a different passkey. If you delete the key you used to sign in, you’ll be signed out. You can remove the copy on your device separately in your passkey manager.
+
+You can’t delete your last verified passkey. Select **Add passkey** in the message to set up another one first.
 
 ## If you lose access
 

@@ -156,28 +156,53 @@ try {
     const only=await page.locator('[data-key]').getAttribute('data-key');
     assert.equal(await tryPost(page,'plugin.mp-challenge',{intent:'delete',target:only}),403);
     console.log('PASS local timestamp, IP, server rejects last-key deletion');
-    assert.equal(await page.locator('[data-op=delete]').isDisabled(),true);
-    page.once('dialog',dialog=>dialog.accept('Spare'));
-    await page.click('[data-op=rename]');
-    await page.getByText('Spare',{exact:false}).first().waitFor();
-    console.log('PASS rename');
-    await page.route('**/*plugin.mp-manage',async route=>{
-        const response=await route.fetch();
-        await lee.cdp.send('WebAuthn.setAutomaticPresenceSimulation',{authenticatorId:lee.authenticatorId,enabled:false});
-        await lee.cdp.send('WebAuthn.addVirtualAuthenticator',{options:{
-            protocol:'ctap2',ctap2Version:'ctap2_1',transport:'usb',hasResidentKey:true,
-            hasUserVerification:true,isUserVerified:true,hasPrf:true,automaticPresenceSimulation:true
-        }});
-        await route.fulfill({response});
-    },{times:1});
     const add = page.locator('[data-op=add]');
-    const next = page.locator('#mp-add-next');
-    const label = page.locator('#mp-add-name');
-    const stage = page.locator('#mp-add [aria-current=step]');
+    const next = page.locator('#mp-flow-next');
+    const label = page.locator('#mp-flow-name');
+    const stage = page.locator('#mp-flow [aria-current=step]');
+    const guide = page.locator('#mp-flow-guide');
+    const cancel = page.locator('#mp-flow-cancel');
+    await page.click('[data-op=delete]');
+    await page.getByText('You can’t delete your last passkey').waitFor();
+    assert.match(await guide.innerText(),/lee main/);
+    await next.click();
+    assert.equal(await stage.textContent(),'Verify existing');
+    await cancel.click();
+    console.log('PASS last-key explanation and shortcut to add');
+    await page.click('[data-op=rename]');
+    assert.equal(await label.inputValue(),'lee main');
+    await label.fill('  ');
+    await next.click();
+    assert.ok(await label.evaluate(el=>!el.validity.valid));
+    await label.fill('Spare');
+    await next.click();
+    await page.getByText('Rename “lee main” to “Spare”?').waitFor();
+    await cancel.click();
+    await page.click('[data-op=rename]');
+    assert.equal(await label.inputValue(),'lee main');
+    await label.fill('Spare');
+    await next.click();
+    await page.getByRole('button',{name:'Verify and rename'}).click();
+    await page.getByText('Passkey renamed',{exact:true}).waitFor();
+    await next.click();
+    await page.locator('.mp-key-name',{hasText:'Spare'}).waitFor();
+    console.log('PASS guided rename, validation and cancellation');
+    async function switchDeviceAfterVerification() {
+        await page.route('**/*plugin.mp-manage',async route=>{
+            const response=await route.fetch();
+            await lee.cdp.send('WebAuthn.setAutomaticPresenceSimulation',{authenticatorId:lee.authenticatorId,enabled:false});
+            ({authenticatorId:lee.authenticatorId}=await lee.cdp.send('WebAuthn.addVirtualAuthenticator',{options:{
+                protocol:'ctap2',ctap2Version:'ctap2_1',transport:'usb',hasResidentKey:true,
+                hasUserVerification:true,isUserVerified:true,hasPrf:true,automaticPresenceSimulation:true
+            }}));
+            await route.fulfill({response});
+        },{times:1});
+    }
+    await switchDeviceAfterVerification();
     await add.click();
     assert.equal(await stage.textContent(),'Verify existing');
     assert.ok(!await label.isVisible());
-    await page.click('#mp-add-cancel');
+    await page.click('#mp-flow-cancel');
     assert.ok(await add.isVisible());
     await add.click();
     await next.click();
@@ -190,7 +215,7 @@ try {
     await next.click();
     await page.getByRole('button',{name:'Verify new passkey'}).waitFor();
     assert.equal(await stage.textContent(),'Confirm new');
-    assert.match(await page.locator('#mp-add-guide').innerText(),/Travel key/);
+    assert.match(await page.locator('#mp-flow-guide').innerText(),/Travel key/);
     assert.equal(compose('db','psql','-U','postgres','-d','roundcube','-Atc',
         "SELECT count(*) FROM mp_credential JOIN mp_account ON account_id=id WHERE mailbox='lee@example.org' AND verified"),'1');
     await next.click();
@@ -198,7 +223,6 @@ try {
     await next.click();
     await page.locator('[data-key]').nth(1).waitFor();
     assert.match(await page.locator('.mp-list table').innerText(),/Travel key/);
-    page.once('dialog',dialog=>dialog.accept());
     console.log('PASS guided add, cancel, name validation and pending key isolation');
     console.log('PASS additional key activation');
     const firstCookies=await page.context().cookies();
@@ -237,14 +261,50 @@ try {
     await page.waitForURL(/_task=mail/);
     console.log('PASS sign-in progress, recovery and repeat login with spare');
     await page.goto(origin+'/?_task=settings&_action=plugin.passkeys');
-    await page.locator('[data-op=delete]').first().click();
+    await page.locator('tr[data-key]',{hasText:'Travel key'}).locator('[data-op=delete]').click();
+    assert.match(await guide.innerText(),/You’ll be signed out/);
+    await next.click();
+    assert.match(await guide.innerText(),/Use “Spare”/);
+    await cancel.click();
+    await page.locator('tr[data-key]',{hasText:'Spare'}).locator('[data-op=delete]').click();
+    assert.match(await guide.innerText(),/stay signed in/);
+    await next.click();
+    assert.match(await guide.innerText(),/Use “Travel key” to approve deleting “Spare”/);
+    await page.getByRole('button',{name:'Verify and delete'}).click();
+    await page.getByText('Passkey deleted',{exact:true}).waitFor();
+    await next.click();
     await page.locator('[data-key]').nth(1).waitFor({state:'detached'});
-    await page.locator('[data-op=delete]:disabled').waitFor();
-    console.log('PASS deletion and last-key guard');
+    await page.click('[data-op=delete]');
+    await page.getByText('You can’t delete your last passkey').waitFor();
+    assert.match(await guide.innerText(),/Travel key/);
+    await cancel.click();
+    console.log('PASS guided deletion, session warning, cancellation and last-key guard');
     const old=await browser.newContext({ignoreHTTPSErrors:true});
     await old.addCookies(firstCookies);
     assert.ok((await (await old.request.get(origin+'/?_task=mail')).text()).includes('id="mp-sign"'));
     assert.deepEqual(lee.logins,['_token,inner','_token,inner']);
+
+    await switchDeviceAfterVerification();
+    await add.click();
+    await next.click();
+    await label.fill('Replacement');
+    await next.click();
+    await page.getByRole('button',{name:'Verify new passkey'}).click();
+    await page.getByText('Passkey added',{exact:true}).waitFor();
+    await next.click();
+    await page.locator('.mp-key-name',{hasText:'Replacement'}).waitFor();
+    const activeCookies=await page.context().cookies();
+    await page.locator('tr[data-key]',{hasText:'Travel key'}).locator('[data-op=delete]').click();
+    assert.match(await guide.innerText(),/You’ll be signed out/);
+    await next.click();
+    assert.match(await guide.innerText(),/Use “Replacement”.*You’ll be signed out/);
+    await page.getByRole('button',{name:'Verify and delete'}).click();
+    await page.locator('#mp-sign').waitFor();
+    await old.addCookies(activeCookies);
+    assert.ok((await (await old.request.get(origin+'/?_task=mail')).text()).includes('id="mp-sign"'));
+    await page.click('#mp-sign');
+    await page.waitForURL(/_task=mail/);
+    console.log('PASS deleting current key warns twice, signs out, rejects old cookies and permits replacement login');
     const before=await page.context().cookies();
     await page.context().clearCookies();
     await page.goto(origin);

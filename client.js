@@ -189,29 +189,41 @@
         });
     }
 
-    function setupAddPasskey(open) {
-        const panel = element('add');
+    function setupPasskeyManager() {
+        const panel = element('flow');
         const overview = element('overview');
-        const heading = element('add-heading');
-        const guide = element('add-guide');
-        const name = element('add-name');
-        const next = element('add-next');
-        const cancel = element('add-cancel');
-        const steps = panel.querySelectorAll('li');
+        const heading = element('flow-heading');
+        const guide = element('flow-guide');
+        const name = element('flow-name');
+        const next = element('flow-next');
+        const cancel = element('flow-cancel');
+        const list = panel.querySelector('ol');
+        const rows = [...overview.querySelectorAll('tr[data-key]')];
+        const keyName = row => row.querySelector('.mp-key-name').textContent;
+        let opener, intent, target, original, current, blocked;
         let stage, pending, timer;
+
+        function configure(title, labels) {
+            element('flow-title').textContent = title;
+            list.hidden = !labels.length;
+            list.replaceChildren(...labels.map(textContent => Object.assign(document.createElement('li'), {textContent})));
+        }
 
         function render(index, title, instructions, action) {
             stage = index;
-            steps.forEach((item, i) => {
+            list.querySelectorAll('li').forEach((item, i) => {
                 item.classList.toggle('mp-done', i < stage);
                 if (i === stage) item.setAttribute('aria-current','step');
                 else item.removeAttribute('aria-current');
             });
             heading.textContent = title;
             guide.textContent = instructions;
-            element('add-label').hidden = stage !== 1;
+            element('flow-label').hidden = !(intent === 'rename' && stage === 0 || intent === 'add' && stage === 1);
             next.textContent = action;
-            cancel.hidden = stage === 3;
+            const destructive = intent === 'delete' && stage === 1;
+            next.classList.toggle('btn-danger', destructive);
+            next.classList.toggle('btn-primary', !destructive);
+            cancel.hidden = !blocked && stage === list.childElementCount;
             progress('');
             heading.focus();
         }
@@ -237,20 +249,76 @@
             timer = setTimeout(expire, Math.min(result.options.timeout || 120000, 120000));
         }
 
-        open.onclick = () => {
+        function open(button) {
+            opener = button;
+            intent = button.dataset.op;
+            blocked = intent === 'delete' && rows.length === 1;
             overview.hidden = true;
             panel.hidden = false;
+            name.setCustomValidity('');
             name.value = '';
-            start();
-        };
+            if (intent === 'add') {
+                configure('Add a passkey', ['Verify existing', 'Create new', 'Confirm new']);
+                return start();
+            }
+
+            target = button.closest('tr');
+            original = keyName(target);
+            current = Boolean(target.querySelector('small'));
+            if (intent === 'rename') {
+                configure('Rename a passkey', ['Edit name', 'Verify']);
+                render(0, 'Choose a new name', 'This changes the name in webmail only. Your passkey manager will keep its own label.', 'Continue');
+                name.value = original;
+                name.focus();
+                name.select();
+            } else if (blocked) {
+                configure('Delete a passkey', []);
+                render(0, 'You can’t delete your last passkey',
+                    '“' + original + '” is your only way to sign in. Add and verify another passkey before deleting this one.', 'Add passkey');
+            } else {
+                configure('Delete a passkey', ['Review', 'Verify']);
+                const warning = current ? 'You’ll be signed out of this session and any others using this passkey.'
+                    : 'All sessions using this passkey will end. You’ll stay signed in here.';
+                render(0, 'Delete “' + original + '”?', warning + ' The copy in your passkey manager will remain.', 'Continue');
+            }
+        }
+
+        overview.querySelectorAll('[data-op]').forEach(button => button.onclick = () => open(button));
+
+        function reviewChange(label) {
+            if (intent === 'rename') {
+                render(1, 'Rename “' + original + '” to “' + label + '”?',
+                    'Approve the request with any passkey for this mailbox to save the new name.', 'Verify and rename');
+            } else {
+                const other = rows.length === 2 ? '“' + keyName(rows.find(row => row !== target)) + '”' : 'another passkey for this mailbox';
+                render(1, 'Verify with a different passkey',
+                    'Use ' + other + ' to approve deleting “' + original + '”.' + (current ? ' You’ll be signed out.' : ''), 'Verify and delete');
+            }
+        }
+
+        async function applyChange(label) {
+            progress('Preparing to verify your passkey…');
+            const {options} = await request('challenge', {intent, target:target.dataset.key});
+            const inner = await prove(options, progress);
+            progress(intent === 'delete' ? 'Deleting passkey…' : 'Saving the new name…');
+            await request('manage', {inner, name:label});
+            if (intent === 'rename') {
+                render(2, 'Passkey renamed', '“' + original + '” is now called “' + label + '”.', 'Back to passkeys');
+            } else if (current) {
+                window.top.location.href = './';
+            } else {
+                render(2, 'Passkey deleted', '“' + original + '” can no longer sign in to this mailbox.', 'Back to passkeys');
+            }
+        }
+
         cancel.onclick = () => {
             clearTimeout(timer);
             pending = null;
             panel.hidden = true;
             overview.hidden = false;
             progress('');
-            if (stage === 2) show('Setup canceled. The new passkey is inactive. You can remove it from your passkey manager.');
-            open.focus();
+            if (intent === 'add' && stage === 2) show('Setup canceled. The new passkey is inactive. You can remove it from your passkey manager.');
+            opener.focus();
         };
         name.oninput = () => name.setCustomValidity('');
         name.onkeydown = event => {
@@ -260,15 +328,19 @@
             }
         };
         next.onclick = async () => {
-            if (stage === 3) return location.reload();
+            if (blocked) return open(overview.querySelector('[data-op="add"]'));
+            if (stage === list.childElementCount) return location.reload();
             const label = name.value.trim();
-            if (stage === 1) {
-                name.setCustomValidity(label ? '' : 'Enter a name for this passkey.');
+            if (!element('flow-label').hidden) {
+                name.setCustomValidity(!label ? 'Enter a name for this passkey.'
+                    : intent === 'rename' && label === original ? 'Enter a different name.' : '');
                 if (!name.reportValidity()) return;
             }
+            if (intent !== 'add' && stage === 0) return reviewChange(label);
             clearTimeout(timer);
             next.disabled = cancel.disabled = name.disabled = true;
             try {
+                if (intent !== 'add') return await applyChange(label);
                 if (stage === 0) {
                     progress('Preparing to verify your existing passkey…');
                     const {options} = await request('challenge', {intent:'add'});
@@ -293,7 +365,8 @@
                 }
             } catch (error) {
                 const failed = stage;
-                start();
+                if (intent === 'add') start();
+                else progress('');
                 let reason = error.name === 'NotAllowedError' ? 'The prompt was canceled or timed out.'
                     : error.message === 'PRF' ? 'This passkey did not return usable PRF data.'
                     : error.name === 'InvalidStateError' ? 'This provider already has a key for this mailbox. Choose another device or provider.'
@@ -302,7 +375,7 @@
                 show(reason, true);
             } finally {
                 next.disabled = cancel.disabled = name.disabled = false;
-                if (stage === 1) name.focus();
+                if (!element('flow-label').hidden) name.focus();
             }
         };
     }
@@ -350,18 +423,6 @@
         }
         const format = new Intl.DateTimeFormat(undefined, {dateStyle:'medium',timeStyle:'medium'});
         document.querySelectorAll('.mp-list time').forEach(t => t.textContent = format.format(new Date(t.dateTime)));
-        const add = document.querySelector('.mp-list [data-op="add"]');
-        if (add) setupAddPasskey(add);
-        document.querySelectorAll('.mp-list tr [data-op]').forEach(button => attach(button, async () => {
-            const intent = button.dataset.op;
-            const target = button.closest('tr')?.dataset.key || '';
-            const name = intent==='delete' ? '' : prompt('Passkey name')?.trim();
-            element('status').textContent = '';
-            if (intent==='delete' ? !confirm('Remove this passkey and end its sessions?') : !name) return;
-            const {options} = await request('challenge', {intent,target});
-            await request('manage', {inner:await prove(options),name});
-            if (intent==='delete' && button.closest('tr').querySelector('small')) window.top.location.href = './';
-            else location.reload();
-        }));
+        if (element('overview')) setupPasskeyManager();
     });
 })();

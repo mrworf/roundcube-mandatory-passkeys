@@ -255,36 +255,31 @@ final class passkeys extends rcube_plugin
             <th>Name</th><th>Created</th><th>Last used</th><th>IP address</th><th>Actions</th></tr></thead><tbody>';
         foreach ($rows as $key) {
             $id = htmlspecialchars($key['credential_id']);
-            $html .= '<tr data-key="'.$id.'"><td>'.htmlspecialchars($key['name']).
+            $html .= '<tr data-key="'.$id.'"><td><span class="mp-key-name">'.htmlspecialchars($key['name']).'</span>'.
                 ($ref['credential_id']===$id ? ' <small>Current session</small>' : '').'</td>';
             foreach (['created_at','last_used_at'] as $field) {
                 $html .= '<td>'.($key[$field] ? '<time datetime="'.date(DATE_ATOM,strtotime($key[$field])).'"></time>' : 'Never').'</td>';
             }
             $html .= '<td>'.htmlspecialchars($key['last_used_ip'] ?? '—').'</td><td>
-                <button data-op="rename">Rename</button> <button data-op="delete"'.
-                (count($rows)===1 ? ' disabled title="Keep at least one verified passkey"' : '').'>Delete</button></td></tr>';
+                <button type="button" data-op="rename">Rename</button> <button type="button" data-op="delete">Delete</button></td></tr>';
         }
         $html .= <<<'HTML'
         </tbody></table>
         <button type="button" class="btn btn-primary" data-op="add">Add passkey</button>
         </div>
-        <section id="mp-add" aria-labelledby="mp-add-title" hidden>
-          <h2 id="mp-add-title">Add a passkey</h2>
-          <ol aria-label="Setup progress">
-            <li>Verify existing</li>
-            <li>Create new</li>
-            <li>Confirm new</li>
-          </ol>
-          <h3 id="mp-add-heading" tabindex="-1" aria-describedby="mp-add-guide"></h3>
-          <p id="mp-add-guide"></p>
-          <div id="mp-add-label" hidden>
-            <label for="mp-add-name">Passkey name</label>
-            <input class="form-control" id="mp-add-name" data-1p-ignore autocomplete="off"
+        <section id="mp-flow" aria-labelledby="mp-flow-title" hidden>
+          <h2 id="mp-flow-title"></h2>
+          <ol aria-label="Progress"></ol>
+          <h3 id="mp-flow-heading" tabindex="-1" aria-describedby="mp-flow-guide"></h3>
+          <p id="mp-flow-guide"></p>
+          <div id="mp-flow-label" hidden>
+            <label for="mp-flow-name">Passkey name</label>
+            <input class="form-control" id="mp-flow-name" data-1p-ignore autocomplete="off"
                    maxlength="128" placeholder="For example, Backup security key" required>
           </div>
           <div class="mp-actions">
-            <button type="button" id="mp-add-next" class="btn btn-primary"></button>
-            <button type="button" id="mp-add-cancel" class="btn btn-link">Cancel</button>
+            <button type="button" id="mp-flow-next" class="btn btn-primary"></button>
+            <button type="button" id="mp-flow-cancel" class="btn btn-link">Cancel</button>
           </div>
         </section>
         <div role="status" aria-live="polite" id="mp-status"></div>
