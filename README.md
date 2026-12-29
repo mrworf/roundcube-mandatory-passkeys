@@ -10,6 +10,8 @@ To [set up your first passkey](docs/USERS.md#enroll-for-the-first-time), you’l
 
 ## Deploy on an existing Roundcube site
 
+For Portainer on Docker Standalone, follow the [deployment guide](docs/PORTAINER.md). It covers release verification, the existing PostgreSQL volume, proxy settings, invitations and recovery. Use the deployment bundle from [GitHub Releases](https://github.com/mrworf/roundcube-mandatory-passkeys/releases) when available. The plugin archive alone cannot enforce passkey sign-in.
+
 The [Docker Compose setup](deploy/compose.yaml) uses the Roundcube 1.7.7 Apache image, the Elastic skin, PostgreSQL 16 and a private Redis session store with persistence disabled. It requires an HTTPS proxy. The gateway checks that the plugin is working before forwarding requests.
 
 1. [Prepare a copy of your site](docs/OPERATIONS.md#prepare-a-test-copy). Match your existing mailbox logins and configure the services, secrets and proxy.
@@ -46,10 +48,12 @@ In **Settings → Passkeys**, you can add a spare, rename or delete a key, and c
 
 ## Automated checks
 
-GitHub runs both workflows on pull requests, merge queue changes, pushes to `main` and tags starting with `v`. You can also start either workflow from the **Actions** tab.
+GitHub runs the test and dependency workflows on pull requests, merge queue changes and pushes to `main`. You can also start either workflow from the **Actions** tab.
 
 - The [Tests workflow](.github/workflows/tests.yml) checks database permissions, upgrades, sign-in and mail delivery with GreenMail. It also builds the plugin archive and tests the release verifier.
 - The [Dependency audit workflow](.github/workflows/dependencies.yml) checks the PHP packages in `composer.lock` and the browser test tools in `tests/package-lock.json` for known vulnerabilities. It runs daily as well, so new advisories can surface between code changes.
+
+The [release workflow](.github/workflows/release.yml) runs both checks for new version tags such as `v1.0.0`. It scans the tested image, signs the image digest and release checksums, and publishes a deployment bundle, a plugin archive and a software inventory. See [Publish a release](docs/RELEASES.md).
 
 ## Test with GreenMail
 

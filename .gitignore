@@ -9,3 +9,4 @@ node_modules/
 /tests/manual/
 /tests/.lab-secrets/
 /dist/
+__pycache__/

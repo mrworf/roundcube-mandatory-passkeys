@@ -1,5 +1,7 @@
 # Run and recover Roundcube with mandatory passkeys
 
+For a published image, follow [Deploy with Portainer](PORTAINER.md). The instructions below use a source checkout unless stated otherwise. The checkout includes a [build override](../deploy/compose.override.yaml). Run Compose from `deploy/` so it picks up both files.
+
 Use the [Compose configuration](../deploy/compose.yaml) to require passkeys on a Roundcube 1.7.7 site with Apache, PostgreSQL 16, Redis and an HTTPS proxy. Keep the gateway in front of Roundcube so a missing plugin cannot leave password sign-in available.
 
 - **First installation** — [Prepare a copy of your site](#prepare-a-test-copy), [check your setup](REVIEW.md#site-checklist) and [switch the site to passkeys](#switch-the-site-to-passkeys).
@@ -101,13 +103,13 @@ Create `deploy/.env` with the login settings above and the following values.
 | `DATABASE_VOLUME` | Exact name of the PostgreSQL 16 volume. Use the copy during rehearsal. |
 | `EDGE_IP` | Fixed address of the trusted HTTPS proxy as the gateway sees it. |
 | `MP_REDIS_MEMORY` | Redis memory limit. The default is `256mb`. Size it for your workload and leave room for process overhead. |
-| `PINNED_PLUGINS` | Comma-separated Composer packages with exact reviewed versions in `package:version` format. |
+| `PINNED_PLUGINS` | Optional. Leave empty for built-in plugins only, or supply all four site packages below as a comma-separated list in `package:exact-version` format. |
 
 Enter hostnames in lowercase without a scheme, path or port. Keep site names and credentials in local configuration. Never commit the `.env` file.
 
-The deployment template uses `radialapps/banner-ics`, `johndoh/contextmenu`, `jfcherng-roundcube/show-folder-size` and `kitist/html5_notifier`. The image entrypoint installs these packages. Test all four with `archive`, `zipdownload` and `newmail_notifier`. Load `passkeys` first. Keep the tested dependency lock and image digest. Prevent automatic updates from replacing tested components.
+The optional site configuration uses `radialapps/banner-ics`, `johndoh/contextmenu`, `jfcherng-roundcube/show-folder-size` and `kitist/html5_notifier`. The image entrypoint installs these packages. Test all four with `archive`, `zipdownload` and `newmail_notifier`. Load `passkeys` first. Keep the tested dependency lock and image digest. Prevent automatic updates from replacing tested components.
 
-Mount `/srv/roundcube` read-only. Check it for old credentials and conflicting settings. Make sure `zz-passkeys.php` runs after all other overrides.
+Mount `/srv/roundcube` read-only. Create an empty `zz-passkeys.php` mount point there if it is missing. Check it for old credentials and conflicting settings. Make sure `zz-passkeys.php` runs after all other overrides.
 
 ### Set the help text
 
@@ -188,7 +190,7 @@ docker compose config --quiet
 docker compose build web
 ```
 
-1. **Block external traffic.** During the maintenance window, confirm you can restore the backup. Stop the old web and database services. Check that the selected volume holds the expected initialized PostgreSQL 16 cluster. Keep the existing credentials and database name. The new web service uses the container name `roundcubemail`. If the stopped web container has that name, rename it before starting the replacement.
+1. **Block external traffic.** During the maintenance window, confirm you can restore the backup. Stop the old web and database services. Check that the selected volume holds the expected initialized PostgreSQL 16 cluster. Keep the existing credentials and database name. Remove the old web container and its proxy route. Compose names the new container from the project and the `web` service.
 2. **Prepare storage.** Run `docker compose up -d roundcubedb cache`. Once PostgreSQL is ready, apply [schema.sql](../schema.sql) to the `roundcube` database once as its owner with `ON_ERROR_STOP` enabled. The script needs `pgcrypto` and creates tables with the `mp_` prefix. For this first installation, everyone needs an invitation. The script imports no old credentials. Run `./provision.sh` and [check database permissions](#check-database-permissions) before starting the application.
 3. **Clear previous sessions.** For PostgreSQL sessions, clear only the verified Roundcube session table. Invalidate any old Redis session namespaces. Start the private Redis service empty with persistence off. Exclude sessions, request bodies and intermediate key data from backups and diagnostic captures. Apply existing retention rules to historical snapshots.
 4. **Start the application.** Run `docker compose up -d web cleanup gateway`. Keep public traffic blocked. Check the effective configuration and [stored identities](#check-stored-identities). The gateway checks readiness before forwarding requests. Confirm it denies access if the plugin or a required service is missing.

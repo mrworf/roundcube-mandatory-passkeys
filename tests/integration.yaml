@@ -25,7 +25,11 @@ services:
       GREENMAIL_OPTS: "-Dgreenmail.hostname=0.0.0.0 -Dgreenmail.setup.test.all -Dgreenmail.users=lee:orchid@example.org,sam:${SAM_TEST_PASSWORD:-peach}@example.org -Dgreenmail.users.login=email"
   web:
     tmpfs: [/run/mp]
-    build: {context: .., dockerfile: deploy/Dockerfile}
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+      args:
+        SOURCE_REVISION: ${GITHUB_SHA:-}
     image: mp-greenmail-web:latest
     depends_on:
       db: {condition: service_healthy}

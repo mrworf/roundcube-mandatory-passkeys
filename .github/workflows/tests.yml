@@ -6,14 +6,14 @@ on:
   merge_group:
   push:
     branches: [main]
-    tags: ['v*']
+  workflow_call:
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  group: tests-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -51,6 +51,37 @@ jobs:
         run: |
           ./tests/start.sh
           ./tests/browser.sh
+      - name: Exercise the deployment bundle on isolated networks
+        run: |
+          image=ghcr.io/example/webmail@sha256:$(printf '%064d' 0)
+          python3 -B bin/bundle.py v0.0.0 "$image"
+          python3 -ISB tests/deployment.py dist/passkeys-v0.0.0-deploy.tar.gz
+      - name: Package and scan the GreenMail-tested image
+        if: github.event_name == 'push' && github.ref_type == 'tag'
+        run: |
+          test "$(docker inspect -f '{{.Image}}' "$(docker compose -f tests/integration.yaml ps -q web)")" = "$(docker image inspect -f '{{.Id}}' mp-greenmail-web:latest)"
+          ./bin/package.sh --from-image mp-greenmail-web:latest
+          python3 -ISB tests/release.py "dist/passkeys-$GITHUB_SHA.tar.gz"
+          mkdir "$RUNNER_TEMP/candidate"
+          cp dist/passkeys-"$GITHUB_SHA".tar.gz* "$RUNNER_TEMP/candidate/"
+          docker save -o "$RUNNER_TEMP/candidate/web.tar" mp-greenmail-web:latest
+          ./bin/scan-image.sh "$RUNNER_TEMP/candidate"
+      - name: Attach the advisory report for review
+        if: always() && github.event_name == 'push' && github.ref_type == 'tag'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: image-reports
+          path: ${{ runner.temp }}/candidate/*.json
+          if-no-files-found: warn
+      - name: Hand the tested image to the publishing job
+        if: github.event_name == 'push' && github.ref_type == 'tag'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: candidate-${{ github.sha }}
+          path: ${{ runner.temp }}/candidate/
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
       - name: Stop the disposable lab
         if: always()
         run: docker compose -f tests/integration.yaml down -v --remove-orphans

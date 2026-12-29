@@ -10,7 +10,9 @@ return (require '/opt/mp-database.php') + [
     'origin'=>'https://'.$hostname('MP_WEB_HOST'),
     'key'=>'/run/secrets/wrapping_key',
     'session_key'=>'/run/secrets/session_key',
-    'plugins'=>['archive','zipdownload','banner_ics','contextmenu','show_folder_size','newmail_notifier','html5_notifier'],
+    'plugins'=>getenv('ROUNDCUBEMAIL_COMPOSER_PLUGINS')
+        ? ['archive','zipdownload','banner_ics','contextmenu','show_folder_size','newmail_notifier','html5_notifier']
+        : ['archive','zipdownload','newmail_notifier'],
     'passkeys_help_message'=>null,
     'passkeys_help_url'=>null,
     'passkeys_help_email'=>null,

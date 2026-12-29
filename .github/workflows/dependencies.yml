@@ -6,7 +6,7 @@ on:
   merge_group:
   push:
     branches: [main]
-    tags: ['v*']
+  workflow_call:
   workflow_dispatch:
   schedule:
     - cron: '23 5 * * *'
@@ -15,7 +15,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  group: dependencies-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:

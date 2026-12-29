@@ -97,14 +97,20 @@ def checksum(archive, manifest):
     return f"{manifest['sha256']}  {archive.name}\n"
 
 
-def build(commit):
-    # The build context contains only committed plugin inputs and the Dockerfile.
-    context = command('git', '-c', 'tar.umask=0022', 'archive', commit, '--',
-                      *INPUTS, 'deploy/Dockerfile')
-    image = command('docker', 'build', '-q', '--target', 'build', '-f',
-                    'deploy/Dockerfile', '-', input=context).decode().strip()
-    stage = command('docker', 'run', '--rm', '--network', 'none', '--entrypoint',
-                    'tar', image, '-C', '/extension', '-cf', '-', '.')
+def build(commit, tested_image=None):
+    if tested_image:
+        # Export the plugin from the exact image exercised by GreenMail.
+        image = tested_image
+        directory = '/usr/src/roundcubemail/plugins/passkeys'
+    else:
+        directory = '/extension'
+        # The build context contains only committed plugin inputs and the Dockerfile.
+        context = command('git', '-c', 'tar.umask=0022', 'archive', commit, '--',
+                          *INPUTS, 'deploy/Dockerfile')
+        image = command('docker', 'build', '-q', '--target', 'build', '-f',
+                        'deploy/Dockerfile', '-', input=context).decode().strip()
+    stage = command('docker', 'run', '--rm', '--pull', 'never', '--network', 'none', '--entrypoint',
+                    'tar', image, '-C', directory, '-cf', '-', '.')
     files = members(stage, './')
     dist = ROOT / 'dist'
     dist.mkdir(exist_ok=True)
@@ -131,11 +137,13 @@ def build(commit):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--verify', type=Path, metavar='ARCHIVE', help='Verify offline without rebuilding')
+    command_line = parser.add_mutually_exclusive_group()
+    command_line.add_argument('--from-image', help='Package the plugin from a tested local image')
+    command_line.add_argument('--verify', type=Path, metavar='ARCHIVE', help='Verify offline without rebuilding')
     args = parser.parse_args()
     try:
         head = revision()
-        candidate = args.verify or build(head)
+        candidate = args.verify or build(head, args.from_image)
         verify(candidate, head)
         print('Verified', candidate)
     except (OSError, ValueError, KeyError, TypeError, EOFError, tarfile.TarError,

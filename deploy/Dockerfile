@@ -20,3 +20,6 @@ COPY deploy/host.php /opt/mp-host.php
 COPY deploy/database.php /opt/mp-database.php
 COPY deploy/prepare-web.sh /entrypoint-tasks/pre-setup/10-passkeys
 COPY deploy/protect-web.sh /entrypoint-tasks/post-setup/90-passkeys
+ARG SOURCE_REVISION
+LABEL org.opencontainers.image.source="https://github.com/mrworf/roundcube-mandatory-passkeys" \
+      org.opencontainers.image.revision="$SOURCE_REVISION"
