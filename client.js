@@ -348,13 +348,14 @@
             const {options} = await request('challenge', {intent, target:target.dataset.key});
             const inner = await prove(options, progress);
             progress(intent === 'delete' ? 'Deleting passkey…' : 'Saving the new name…');
-            await request('manage', {inner, name:label});
+            const result = await request('manage', {inner, name:label});
             if (intent === 'rename') {
                 render(2, 'Passkey renamed', '“' + original + '” is now called “' + label + '”.', 'Back to passkeys');
-            } else if (current) {
+            } else if (result.signedOut || current) {
                 window.top.location.href = './';
             } else {
-                render(2, 'Passkey deleted', '“' + original + '” can no longer sign in to this mailbox.', 'Back to passkeys');
+                render(2, 'Passkey deleted', '“' + original + '” can no longer sign in to this mailbox.'
+                    + (result.cleanupPending ? ' Session data cleanup will retry automatically.' : ''), 'Back to passkeys');
             }
         }
 

@@ -1,12 +1,28 @@
 # Security review and test results
 
-Read the [security review of revision 93499da](SECURITY-REVIEW.md) for current findings, recommended fixes and verification steps. The record below covers earlier work.
+Read the [security review of revision 93499da](SECURITY-REVIEW.md) for the original findings. The [security guide](SECURITY.md) explains how the current design addresses them and what risks remain.
 
 **An independent security review and production rollout are still pending.** Developers reviewed the PHP, JavaScript, PostgreSQL schema, Docker configuration and proxy configuration on 29 December 2026 UTC. The review used the working tree based on commit `58957dffcc31760d89053996d753ec634e44d131`. Later browser tests cover additional changes.
 
-The tested flows showed no unauthorized mailbox access. The review did not assign a severity score to hypothetical attacks. The tests cannot establish how the system behaves on a compromised host.
+The tested flows showed no unauthorized mailbox access. The tests cannot establish how the system behaves on a compromised host.
 
-## What the review covered
+## Hardening follow-up
+
+**Keep the release in the pilot.** Four changes passed the local checks. One finding still needs work. Production checks and independent review remain open.
+
+| Finding | What changed | What we verified |
+|---|---|---|
+| [SEC-01](SECURITY-REVIEW.md#sec-01) | Webmail, invitation commands and cleanup use separate database roles. Only the database service receives the administrator credentials. | We checked the grants, generated file permissions, sign-in, resets and cleanup. The runtime roles cannot edit existing audit entries. |
+| [SEC-02](SECURITY-REVIEW.md#sec-02) | The gateway discards the session created during a readiness check. Redis has a memory limit and the worker reports capacity warnings. | Repeated stylesheet requests left no sessions or cookies. Missing dependencies still blocked access. We have yet to measure production capacity. |
+| [SEC-03](SECURITY-REVIEW.md#sec-03) | **Open.** Two tabs can replace a pending approval in the same session. | Manage one passkey at a time. Test simultaneous changes before rollout. |
+| [SEC-04](SECURITY-REVIEW.md#sec-04) | Deleting one key now queues cleanup in the same transaction. The worker can retry the job. | We interrupted cleanup, retried after a restart and checked unrelated sessions. Deleting the current key signed the user out. Old cookies failed and the spare worked. |
+| [SEC-05](SECURITY-REVIEW.md#sec-05) | Operation IDs link a change to its outcome and cleanup count. The audit table uses separate references for the affected key and the key that approved the change. | We checked successful changes, rejected requests, a rolled-back reset, retry counts and sample logs for exposed test secrets. |
+
+The run passed 40 database and service checks, 3 migration and permission checks and 39 GreenMail browser checks. The migration test restored a sample database with the original plugin schema. It preserved the enrolled key, encrypted password record, pending reset, audit history and Roundcube preferences.
+
+We also updated the local pilot without replacing its database or session store. We checked the gateway, worker, role setup and existing enrollment record. This check did not sign in to a live mailbox or send mail.
+
+## What the earlier review covered
 
 The review followed sign-in requests, enrollment and passkey verification, Settings, mail and attachments, Redis sessions, administrator commands and gateway checks. It considered access by signed-out visitors, other mailbox owners, operators and people who manage stored data.
 
@@ -28,8 +44,8 @@ Follow the [GreenMail setup](../README.md#test-with-greenmail) and run `./tests/
 
 | Script | What it checks |
 |---|---|
-| [run.sh](../tests/run.sh) | Database transactions, password encryption and help settings |
-| [upgrade.sh](../tests/upgrade.sh) | Upstream schema differences and preservation of a sample profile |
+| [run.sh](../tests/run.sh) | Database transactions, password encryption, help settings, concurrent cleanup and retries |
+| [upgrade.sh](../tests/upgrade.sh) | Upstream schema differences, restored data, role permissions and a sample profile |
 | [start.sh](../tests/start.sh) and [browser.sh](../tests/browser.sh) | Local webmail startup, browser flows, mail delivery and service failures |
 
 ### Recorded results

@@ -4,7 +4,9 @@ import {writeFileSync,unlinkSync,renameSync} from 'node:fs';
 import assert from 'node:assert/strict';
 const origin='https://localhost:8943';
 const compose=(...args)=>execFileSync('docker',['compose','-f','integration.yaml','exec','-T',...args],{encoding:'utf8'}).trim();
-const issue=user=>compose('web','php','plugins/passkeys/bin/passkeys.php','enroll',user+'@example.org');
+const issue=user=>stack(['run','--rm','-T','--no-deps','admin','enroll',user+'@example.org']).toString().trim();
+const cleanup=()=>stack(['run','--rm','-T','--no-deps','--entrypoint','php','cleanup','plugins/passkeys/bin/passkeys.php','cleanup']);
+const sql=query=>compose('db','psql','-U','postgres','-d','roundcube','-Atc',query);
 const stack=(args,env={})=>execFileSync('docker',['compose','-f','integration.yaml',...args],
     {env:{...process.env,...env},stdio:'pipe'});
 const browser=await chromium.launch({executablePath:process.env.CHROME_BIN});
@@ -71,6 +73,24 @@ async function enroll(client,user,password) {
     console.log('PASS enrolled and signed in',user);
 }
 try {
+    const health=await browser.newContext({ignoreHTTPSErrors:true});
+    const count=()=>Number(compose('cache','redis-cli','dbsize'));
+    assert.match(compose('cache','redis-cli','config','get','maxmemory-policy'),/noeviction/);
+    assert.ok(Number(compose('cache','redis-cli','config','get','maxmemory').split('\n').at(-1))>0);
+    const initial=count();
+    for(let i=0;i<5;i++){
+        const res=await health.request.get(origin+'/static.php/plugins/passkeys/style.css');
+        assert.equal(res.status(),200);
+        assert.ok(!res.headers()['set-cookie']);
+    }
+    assert.ok(count()<=initial);
+    await health.close();
+    console.log('PASS readiness creates no sessions or cookies on static requests');
+    assert.equal(compose('web','stat','-c','%a:%U:%G','config/config.docker.inc.php'),'640:root:www-data');
+    compose('web','sh','-c','! grep -Fqf /run/mp/web-password config/config.docker.inc.php');
+    assert.equal(compose('web','stat','-c','%a:%U:%G','/run/mp/web-password'),'440:root:www-data');
+    assert.equal(sql("SELECT count(*) FROM pg_roles WHERE rolname IN ('mp_web','mp_admin','mp_cleanup_worker') AND NOT (rolsuper OR rolcreatedb OR rolcreaterole OR rolbypassrls)"),'3');
+    console.log('PASS protected generated config, isolated secret and non-privileged runtime roles');
     const status=async()=> (await fetchWithBrowser()).status();
     const unsupported=await client(false);
     const fetchWithBrowser=()=>unsupported.page.request.get(origin);
@@ -313,8 +333,24 @@ try {
     assert.match(await guide.innerText(),/stay signed in/);
     await next.click();
     assert.match(await guide.innerText(),/Use “Travel key” to approve deleting “Spare”/);
-    await page.getByRole('button',{name:'Verify and delete'}).click();
-    await page.getByText('Passkey deleted',{exact:true}).waitFor();
+    // A fixture-only DB rule interrupts the immediate purge after deletion commits.
+    sql("REVOKE DELETE ON mp_cleanup FROM mp_web");
+    try {
+        await page.getByRole('button',{name:'Verify and delete'}).click();
+        await page.getByText('Passkey deleted',{exact:true}).waitFor();
+        assert.match(await guide.innerText(),/retry automatically/);
+        assert.equal(sql('SELECT count(*) FROM mp_cleanup WHERE credential_ref IS NOT NULL'),'1');
+    } finally {
+        sql('GRANT DELETE ON mp_cleanup TO mp_web');
+    }
+    cleanup();
+    assert.equal(sql('SELECT count(*) FROM mp_cleanup'),'0');
+    assert.equal(sql(`SELECT count(*) FROM mp_audit d
+        JOIN mp_audit p USING(operation_id) JOIN mp_audit f USING(operation_id) JOIN mp_audit c USING(operation_id)
+        WHERE d.id=(SELECT max(id) FROM mp_audit WHERE event='delete') AND d.authorizer_ref<>d.credential_ref AND d.client_ip IS NOT NULL
+          AND p.event='cleanup' AND p.outcome='pending' AND f.outcome='failure'
+          AND c.event='cleanup' AND c.outcome='success' AND c.removed_sessions=1`),'1');
+    console.log('PASS committed deletion survives immediate cleanup failure with linked audit and worker retry');
     await next.click();
     await page.locator('[data-key]').nth(1).waitFor({state:'detached'});
     await page.click('[data-op=delete]');
@@ -341,10 +377,25 @@ try {
     assert.match(await guide.innerText(),/You’ll be signed out/);
     await next.click();
     assert.match(await guide.innerText(),/Use “Replacement”.*You’ll be signed out/);
-    await page.getByRole('button',{name:'Verify and delete'}).click();
-    await page.locator('#mp-sign').waitFor();
+    // Interrupt the immediate path before it can touch Redis. The redirect and
+    // denial of the old session must not depend on the background worker.
+    sql('REVOKE UPDATE(requested_at) ON mp_cleanup FROM mp_web');
+    try {
+        await page.getByRole('button',{name:'Verify and delete'}).click();
+        await page.locator('#mp-sign').waitFor();
+        assert.equal(sql('SELECT count(*) FROM mp_cleanup WHERE credential_ref IS NOT NULL'),'1');
+    } finally {
+        sql('GRANT UPDATE(requested_at) ON mp_cleanup TO mp_web');
+    }
+    const afterDeletion=await page.context().cookies();
+    assert.ok(!afterDeletion.some(c=>c.name==='roundcube_sessauth'));
+    assert.notEqual(afterDeletion.find(c=>c.name==='roundcube_sessid')?.value,
+        activeCookies.find(c=>c.name==='roundcube_sessid').value);
     await old.addCookies(activeCookies);
     assert.ok((await (await old.request.get(origin+'/?_task=mail')).text()).includes('id="mp-sign"'));
+    cleanup();
+    assert.equal(sql('SELECT count(*) FROM mp_cleanup'),'0');
+    console.log('PASS current key sign-out while immediate cleanup is unavailable');
     await page.click('#mp-sign');
     await page.waitForURL(/_task=mail/);
     console.log('PASS deleting current key warns twice, signs out, rejects old cookies and permits replacement login');
@@ -438,8 +489,15 @@ try {
         assert.equal(compose('db','psql','-U','postgres','-d','roundcube','-Atc','select count(*) from mp_cleanup'),'1');
     } finally {stack(['start','cache'])}
     await sam.page.waitForTimeout(1200);
-    compose('web','php','plugins/passkeys/bin/passkeys.php','cleanup');
+    cleanup();
     assert.equal(compose('db','psql','-U','postgres','-d','roundcube','-Atc','select count(*) from mp_cleanup'),'0');
     assert.equal(await status(),200);
     console.log('PASS Redis outage blocks access, reset commits and cleanup retries');
+    const audit=sql('SELECT row_to_json(a) FROM mp_audit a');
+    const trace=stack(['logs','web','gateway']).toString();
+    assert.ok(trace.includes('passkeys {'));
+    assert.ok(audit.includes('"outcome":"failure"'));
+    assert.ok(['orchid','peach',previous,replacement,...sensitive,only,sid].every(value=>
+        value && !audit.includes(value) && !trace.includes(value)));
+    console.log('PASS failures and successes recorded without fixture passwords, codes, session, credential or intermediate');
 } finally {await browser.close()}

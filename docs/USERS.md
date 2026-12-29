@@ -40,6 +40,8 @@ Select **Rename**, edit the name and select **Continue**. Check both names. Sele
 2. Select **Continue**, then **Verify and delete**. Approve with a different passkey for this mailbox.
 3. If you want to remove the saved copy too, delete it separately in your passkey manager.
 
+If you see a message about cleanup, the deleted passkey has already lost access. Webmail will retry cleanup automatically. You do not need to delete the passkey again.
+
 ## Get help
 
 Select **Need help?** on the sign-in page. Contact your administrator through a trusted channel. Never send your password or invitation to support.

@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
 
-use MandatoryPasskeys\{Ceremonies,Envelope,Sessions};
+use MandatoryPasskeys\{Audit,Ceremonies,Envelope,Sessions};
 
 require_once __DIR__.'/vendor/autoload.php';
 
@@ -44,6 +44,7 @@ final class passkeys extends rcube_plugin
             $this->sessions = new Sessions($this->cache);
             $this->service = new Ceremonies($this->db,$this->cache,$p,rcube_utils::remote_addr());
         } catch (Throwable) {
+            Audit::failure(null,'service','initialization_failed');
             $this->stop(503);
         }
         $this->add_texts('localization');
@@ -55,8 +56,8 @@ final class passkeys extends rcube_plugin
 
     public function ready(): bool
     {
-        $this->db->query('SELECT k.pending_until,v.ciphertext,e.phase,a.handle FROM mp_account a, mp_credential k,
-            mp_vault v,mp_enrollment e,mp_cleanup,mp_audit LIMIT 0');
+        $this->db->query('SELECT k.pending_until,v.ciphertext,e.phase,a.handle,j.credential_ref,l.id FROM mp_account a, mp_credential k,
+            mp_vault v,mp_enrollment e,mp_cleanup j,mp_audit l LIMIT 0');
         return (bool)$this->cache->ping() && $this->authenticate(['valid'=>true])['abort'];
     }
 
@@ -67,9 +68,10 @@ final class passkeys extends rcube_plugin
         exit('Webmail access unavailable');
     }
 
-    private function failure(): void
+    private function failure(string $event = 'login', string $reason = 'rejected'): void
     {
-        error_log('Passkeys authentication failed from '.rcube_utils::remote_addr());
+        $ref = $this->candidate[0] ?? ($this->service->auditContext() + ($_SESSION['mp'] ?? []));
+        Audit::failure($this->db,$event,$reason,$ref,rcube_utils::remote_addr(),$ref['operation'] ?? null);
     }
 
     private function watch(array $ref): void
@@ -103,6 +105,7 @@ final class passkeys extends rcube_plugin
                     $this->include_script('client.js');
                 }
             } catch (Throwable) {
+                $this->failure('session','access_denied');
                 $this->app->kill_session();
                 $this->stop(403);
             }
@@ -114,6 +117,12 @@ final class passkeys extends rcube_plugin
         if (!$login && !str_starts_with($args['action'],'plugin.mp-')) {
             return $args;
         }
+        $step = substr($args['action'],10);
+        $event = $login ? 'login' : match ($step) {
+            'begin','register' => 'enrollment',
+            'challenge','assert','manage','activity' => $step,
+            default => 'request',
+        };
         try {
             Envelope::require($_SERVER['REQUEST_METHOD']==='POST' && $_POST && $this->app->check_request()
                 && ($_SERVER['HTTP_ORIGIN'] ?? '')===$this->policy['origin'] && ($signed || !empty($_SESSION['temp'])));
@@ -121,7 +130,6 @@ final class passkeys extends rcube_plugin
                 $this->failure();
                 $this->stop(403);
             }
-            $step = substr($args['action'],10);
             if ($step==='activity' && $signed) {
                 $this->sessions->check($ref,true);
                 http_response_code(204);
@@ -137,12 +145,21 @@ final class passkeys extends rcube_plugin
                 return $args;
             }
             $payload = $this->service->dispatch($step,$_POST,$ref);
+            if ($step === 'manage' && !empty($payload['signedOut'])) {
+                // Do not reuse this session ID for the sign-in page. A delayed
+                // purge may still remove it. This must work even if Redis is down.
+                $authCookie = $this->app->config->get('session_auth_name') ?: 'roundcube_sessauth';
+                rcube_utils::setcookie(session_name(), '', time()-60);
+                rcube_utils::setcookie($authCookie, '', time()-60);
+                session_abort();
+            }
             header('Cache-Control: no-store');
             header('Content-Type: application/json');
             echo json_encode($payload,JSON_THROW_ON_ERROR);
             exit;
         } catch (Throwable $error) {
-            $this->failure();
+            $this->failure($event, $error instanceof PDOException || $error instanceof RedisException
+                ? 'dependency_failed' : 'rejected');
             if ($this->policy['greenmail'] ?? false) {
                 error_log(get_class($error).' '.basename($error->getFile()).' '.$error->getLine().' caller '.($error->getTrace()[0]['line'] ?? 0));
             }
@@ -162,8 +179,8 @@ final class passkeys extends rcube_plugin
 
     public function login_failed($args)
     {
+        $this->failure('login','backend_rejected');
         $this->candidate = null;
-        $this->failure();
         return $args;
     }
 
@@ -176,6 +193,7 @@ final class passkeys extends rcube_plugin
             $this->watch($_SESSION['mp']);
             return $args;
         } catch (Throwable) {
+            $this->failure('login','approval_failed');
             $this->app->kill_session();
             $this->stop(403);
         }
@@ -193,7 +211,16 @@ final class passkeys extends rcube_plugin
     public function session_destroy($args)
     {
         if (isset($_SESSION['mp'])) {
-            $this->sessions->end($_SESSION['mp']);
+            $ref = $_SESSION['mp'];
+            $this->sessions->end($ref);
+            // Never let a failed audit write interrupt sign-out.
+            try {
+                Audit::atomic($this->db, fn(Audit $audit) => $audit->record(
+                    'session_ended',$ref,Audit::operation(),ip:rcube_utils::remote_addr(),
+                    target:Audit::keyRef($ref['credential_id'])));
+            } catch (Throwable) {
+                Audit::failure(null,'session_ended','audit_failed');
+            }
         }
         return $args;
     }

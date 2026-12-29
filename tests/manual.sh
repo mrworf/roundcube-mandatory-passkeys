@@ -8,4 +8,12 @@ fi
 for name in server session; do
     test -s manual/$name || openssl rand -hex 32 > manual/$name
 done
-docker compose -f integration.yaml -f real.yaml up -d --build web gateway
+export COMPOSE_FILE=integration.yaml:real.yaml
+docker compose build web
+# Keep PostgreSQL and Redis running while updating roles and schema.
+docker compose stop gateway web cleanup
+./provision.sh manual
+docker compose up -d --no-recreate cache mail
+# Apply a new budget without restarting the volatile pilot session store.
+docker compose exec -T cache redis-cli CONFIG SET maxmemory "${MP_REDIS_MEMORY:-256mb}" maxmemory-policy noeviction | grep -qx OK
+docker compose up --no-deps --force-recreate -d web cleanup gateway

@@ -117,3 +117,4 @@ for ($mask=0; $mask<=7; ++$mask) {
 }
 check(str_contains($help(['passkeys_help_url'=>'javascript:invalid','passkeys_help_email'=>'bad']),
     'Contact administrator'), 'invalid support configuration uses default');
+require __DIR__.'/cleanup.php';

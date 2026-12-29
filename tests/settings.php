@@ -1,6 +1,5 @@
 <?php
-return [
-    'dsn'=>'pgsql:host=db;dbname=roundcube', 'user'=>'postgres', 'password'=>'fixture',
+return (require '/opt/mp-database.php') + [
     'redis'=>'cache', 'proxy'=>gethostbyname('gateway'),
     'imap_host'=>'mail:3143', 'smtp_host'=>'mail:3025', 'greenmail'=>true,
     'passkeys_login_format'=>'email', 'login_lc'=>2,

@@ -45,35 +45,102 @@ final class Sessions
         $this->cache->del('mp:idle:'.session_id());
     }
 
-    public function purge(array $a, string $credential = ''): int
+    private function purge(array $job): int
     {
+        $index = self::index($job);
+        // Keep raw IDs only in the volatile session index. This also handles v1 sessions.
+        $credential = '';
+        if ($job['credential_ref'] !== null) {
+            $values = $this->cache->hVals($index);
+            Envelope::require(is_array($values));
+            foreach ($values as $value) {
+                if (Audit::keyRef($value) === $job['credential_ref']) {
+                    $credential = $value;
+                    break;
+                }
+            }
+        }
+        // A short-lived receipt preserves counts if the process stops before SQL commit.
+        // The explicit scope prevents an absent key from selecting the whole generation.
         $count = $this->cache->eval(<<<'LUA'
             local records = redis.call('HGETALL', KEYS[1])
-            local total = 0
+            local total = tonumber(redis.call('GET', KEYS[2]) or '0')
             for i=1,#records,2 do
                 local sid = records[i]
-                if ARGV[1] == '' or records[i+1] == ARGV[1] then
+                if ARGV[1] == 'generation' or (ARGV[2] ~= '' and records[i+1] == ARGV[2]) then
                     total = total + redis.call('DEL',sid)
                     redis.call('DEL','mp:idle:'..sid)
                     redis.call('HDEL',KEYS[1],sid)
                 end
             end
+            redis.call('SETEX',KEYS[2],3600,total)
             return total
-        LUA, [self::index($a), $credential], 1);
+        LUA, [$index,'mp:receipt:'.$job['operation_id'],
+            $job['credential_ref'] === null ? 'generation' : 'credential',$credential], 2);
         Envelope::require(is_int($count));
         return $count;
     }
 
-    public static function drain(PDO $db, string $server): int
+    public static function monitor(string $server): void
     {
         $cache = new Redis();
-        $cache->connect($server,6379,3,null,0,3);
-        $sessions = new self($cache);
+        Envelope::require($cache->connect($server,6379,2,null,0,2));
+        $info = $cache->info('memory');
+        $errors = $cache->info('errorstats');
+        Envelope::require(is_array($info) && is_array($errors));
+        $limit = (int) $info['maxmemory'];
+        $used = (int) $info['used_memory'];
+        if (!$limit || $used >= 0.8*$limit || isset($errors['errorstat_OOM'])) {
+            error_log('passkeys '.json_encode(['event'=>'redis_capacity','used_bytes'=>$used,
+                'limit_bytes'=>$limit,'oom_since_start'=>$errors['errorstat_OOM'] ?? null]));
+        }
+    }
+
+    public static function drain(PDO $db, string $server, ?string $operation = null): int
+    {
         $total = 0;
-        foreach ($db->query('SELECT account_id AS id,generation FROM mp_cleanup') as $row) {
-            $total += $sessions->purge($row);
-            $db->prepare('DELETE FROM mp_cleanup WHERE account_id=? AND generation=?')
-                ->execute([$row['id'],$row['generation']]);
+        $cache = new Redis();
+        $failed = false;
+        $jobs = $operation ? [$operation] : $db->query(
+            'SELECT operation_id FROM mp_cleanup ORDER BY requested_at')->fetchAll(PDO::FETCH_COLUMN);
+        foreach ($jobs as $id) {
+            $job = [];
+            try {
+                $total += Audit::atomic($db, function (Audit $audit) use ($db,$cache,$server,$id,&$job,$operation) {
+                    $stmt = $db->prepare('SELECT account_id AS id,generation,operation_id,credential_ref
+                        FROM mp_cleanup WHERE operation_id=? FOR UPDATE SKIP LOCKED');
+                    $stmt->execute([$id]);
+                    $job = $stmt->fetch(PDO::FETCH_ASSOC) ?: [];
+                    if (!$job) {
+                        // The worker may have claimed this specific synchronous job.
+                        // Do not report it as completed until the row is actually gone.
+                        $check = $db->prepare('SELECT 1 FROM mp_cleanup WHERE operation_id=?');
+                        $check->execute([$id]);
+                        if ($check->fetchColumn() && $operation !== null) {
+                            throw new \RuntimeException('Cleanup in progress');
+                        }
+                        return 0;
+                    }
+                    if (!$cache->isConnected()) {
+                        Envelope::require($cache->connect($server,6379,2,null,0,2));
+                    }
+                    $removed = (new self($cache))->purge($job);
+                    $audit->record('cleanup',$job,$id,'cleanup',target:$job['credential_ref'],sessions:$removed);
+                    $stmt = $db->prepare('DELETE FROM mp_cleanup WHERE operation_id=?');
+                    $stmt->execute([$id]);
+                    Envelope::require($stmt->rowCount() === 1);
+                    return $removed;
+                });
+            } catch (\Throwable) {
+                Audit::failure($db,'cleanup','retry_required',$job,operation:$id,actor:'cleanup');
+                $failed = true;
+                if (!$cache->isConnected()) {
+                    break;
+                }
+            }
+        }
+        if ($failed) {
+            throw new \RuntimeException('Session cleanup pending');
         }
         return $total;
     }

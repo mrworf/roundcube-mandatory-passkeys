@@ -1,7 +1,20 @@
 name: mp-manual
+x-mail: &mail
+  MP_MAIL_HOST: ${MP_MAIL_HOST:?Set the IMAP and SMTP hostname}
 services:
+  admin:
+    environment: *mail
+    image: mp-manual-web:latest
+    volumes: !override ["./real.php:/etc/passkeys/settings.php:ro"]
+  cleanup:
+    environment: *mail
+    image: mp-manual-web:latest
+    volumes: !override ["./real.php:/etc/passkeys/settings.php:ro"]
+    profiles: !reset []
   web:
+    image: mp-manual-web:latest
     environment:
+      <<: *mail
       MAILBOX_FORMAT: ${MAILBOX_FORMAT:-email}
       MAILBOX_DOMAIN: ${MAILBOX_DOMAIN:-}
     volumes: !override
@@ -22,3 +35,8 @@ networks:
     ipam: {config: [{subnet: "${MP_MANUAL_NET:-10.226.117.32/28}"}]}
   public:
     ipam: {config: [{subnet: "${MP_MANUAL_PUBLIC:-10.226.117.48/28}"}]}
+secrets:
+  mp_admin_password: {file: ./manual/mp_admin-password}
+  mp_web_password: {file: ./manual/mp_web-password}
+  mp_cleanup_worker_password: {file: ./manual/mp_cleanup_worker-password}
+  test_owner: {file: ./manual/owner-password}

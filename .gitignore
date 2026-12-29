@@ -7,4 +7,5 @@ node_modules/
 /deploy/secrets/
 /deploy/.env
 /tests/manual/
+/tests/.lab-secrets/
 /dist/

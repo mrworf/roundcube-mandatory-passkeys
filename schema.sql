@@ -48,24 +48,34 @@ CREATE TABLE mp_credential (
 );
 CREATE INDEX mp_credentials_by_owner ON mp_credential(account_id);
 
--- Only opaque generation references may cross into the cleanup queue.
+-- A null credential reference covers the entire generation.
 CREATE TABLE mp_cleanup (
     account_id bigint REFERENCES mp_account(id),
     generation bigint NOT NULL,
     requested_at timestamptz NOT NULL DEFAULT now(),
-    PRIMARY KEY (account_id, generation)
+    operation_id uuid NOT NULL DEFAULT gen_random_uuid() PRIMARY KEY,
+    credential_ref char(64)
 );
+CREATE INDEX mp_cleanup_by_age ON mp_cleanup(requested_at);
 
 CREATE TABLE mp_audit (
     id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     recorded_at timestamptz NOT NULL DEFAULT clock_timestamp(),
     actor text NOT NULL,
-    account_id bigint NOT NULL REFERENCES mp_account(id),
-    generation bigint NOT NULL,
+    account_id bigint REFERENCES mp_account(id),
+    generation bigint,
     event text NOT NULL,
+    operation_id uuid NOT NULL DEFAULT gen_random_uuid(),
+    outcome text NOT NULL DEFAULT 'success' CHECK (outcome IN ('success','failure','pending')),
+    reason text,
+    client_ip inet,
+    credential_ref char(64),
+    authorizer_ref char(64),
+    removed_sessions integer,
     removed_keys integer NOT NULL DEFAULT 0,
     removed_vaults integer NOT NULL DEFAULT 0,
     removed_enrollments integer NOT NULL DEFAULT 0
 );
+CREATE INDEX mp_audit_operation ON mp_audit(operation_id);
 CREATE INDEX mp_pending ON mp_credential(pending_until) WHERE NOT verified;
 COMMIT;

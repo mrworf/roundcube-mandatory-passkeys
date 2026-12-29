@@ -1,5 +1,8 @@
 <?php
 $policy = require getenv('PASSKEYS_CONFIG');
+// Read the runtime secret from tmpfs. Keep it out of generated configuration files.
+$config['db_dsnw'] = $policy['roundcube_dsn'];
+$config['db_dsnr'] = '';
 foreach (['imap_host','smtp_host','login_lc','username_domain','username_domain_forced'] as $option) {
     if (isset($policy[$option])) {
         $config[$option] = $policy[$option];

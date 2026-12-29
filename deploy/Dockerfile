@@ -15,3 +15,7 @@ ENV PASSKEYS_CONFIG=/etc/passkeys/settings.php
 RUN printf 'display_errors=Off\nzend.exception_ignore_args=On\nsession.cookie_httponly=On\n' > /usr/local/etc/php/conf.d/mandatory.ini
 # Native Roundcube URLs can include request tokens. Exclude queries and referrers.
 RUN sed -i 's@^\s*CustomLog .*@CustomLog /proc/self/fd/1 "%t %m %U %>s"@' /etc/apache2/sites-available/000-default.conf
+COPY deploy/host.php /opt/mp-host.php
+COPY deploy/database.php /opt/mp-database.php
+COPY deploy/prepare-web.sh /entrypoint-tasks/pre-setup/10-passkeys
+COPY deploy/protect-web.sh /entrypoint-tasks/post-setup/90-passkeys

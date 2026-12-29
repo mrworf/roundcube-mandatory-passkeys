@@ -10,8 +10,9 @@ This plugin requires a passkey to sign in to Roundcube webmail. Everyone needs a
 | Issue an invitation or restore access | [Administrator instructions](docs/OPERATIONS.md#issue-an-invitation-or-reset-access) |
 | Test with simulated mail | [GreenMail lab](#test-with-greenmail) |
 | Try a real mailbox | [Manual pilot](#test-with-a-real-mailbox) |
+| Upgrade an existing passkey installation | [Database and permissions migration](docs/OPERATIONS.md#upgrade-an-existing-passkey-installation) |
 | Move an existing site to passkeys | [Deployment and recovery](docs/OPERATIONS.md#prepare-a-test-copy) |
-| Assess security | [Design and limits](docs/SECURITY.md) and [review record](docs/REVIEW.md) |
+| Assess security | [How the plugin works and why](docs/SECURITY.md) and [review record](docs/REVIEW.md) |
 
 The project uses the unmodified Roundcube 1.7.7 Apache image, the Elastic skin, PostgreSQL 16 and Redis with persistence off. Its only direct third-party PHP package is [lbuchs/webauthn](https://github.com/lbuchs/WebAuthn) (MIT). The project has yet to choose a license for its own code.
 
@@ -45,9 +46,11 @@ If the lab is already running, skip the start command. Each run of `start.sh` ge
 The next command replaces any previous invitation and revokes Lee’s test passkeys and sessions.
 
 ```sh
-docker compose -f tests/integration.yaml exec web php plugins/passkeys/bin/passkeys.php enroll lee@example.org
+docker compose -f tests/integration.yaml run --rm -T admin enroll lee@example.org
 openssl x509 -in tests/local/cert.pem -noout -fingerprint -sha256
 ```
+
+The command starts a temporary administrator container. Keep its output private.
 
 Open [the lab](https://localhost:8943) in a separate browser profile. Check the certificate fingerprint against the command output. Follow the [enrollment steps](docs/USERS.md#enroll-for-the-first-time) with the invitation from the terminal.
 
@@ -68,29 +71,33 @@ docker compose -f tests/integration.yaml down -v
 
 **Use a dedicated test mailbox.** This pilot connects to a real mail server. Messages you send and changes you make affect that mailbox. The pilot has its own database, sessions, web address and keys. It listens on loopback and permits outbound connections. The automated tests use GreenMail only.
 
-The pilot checks the certificate for `smtp.example.org`. It uses IMAP over TLS on port 993 and SMTP with STARTTLS on port 587. Keep certificate checks enabled.
+Set `MP_MAIL_HOST` to the server that accepts both IMAP over TLS on port 993 and SMTP with STARTTLS on port 587. Use the DNS name on the certificate, without a scheme or port. Keep certificate checks enabled. Keep site settings outside version control.
 
-1. Choose the [login format](docs/OPERATIONS.md#choose-the-login-format). From the repository root, run the following command for a full email address. Replace `email` with `local` for a username without a domain. Set `MAILBOX_DOMAIN` only if Roundcube adds a default domain in email mode.
+1. Choose the [login format](docs/OPERATIONS.md#choose-the-login-format). From the repository root, run the following command for a full email address. Replace `mail.example.org` with your server. For a username without a domain, change `email` to `local`. Set `MAILBOX_DOMAIN` only if Roundcube adds a default domain in email mode.
 
    ```sh
-   MAILBOX_FORMAT=email ./tests/manual.sh
+   export MP_MAIL_HOST=mail.example.org
+   export MAILBOX_FORMAT=email
+   ./tests/manual.sh
    openssl x509 -in tests/manual/cert.pem -noout -fingerprint -sha256
    ```
 
 2. Open [the pilot](https://webmail.localhost:8944). Check the fingerprint before trusting the local certificate. If your device needs a trusted development certificate, replace `tests/manual/cert.pem` and `tests/manual/key.pem` with a matching pair and restart the pilot gateway.
-3. Replace `YOUR_TEST_LOGIN` below with the exact test login. **Running this command again revokes that account’s pilot passkeys, invitations and sessions.**
+3. Run the next command in the same shell so the administrator uses the same login format. Replace `YOUR_TEST_LOGIN` below with the exact test login. **Running this command again revokes that account’s pilot passkeys, invitations and sessions.**
 
    ```sh
-   docker compose -f tests/integration.yaml -f tests/real.yaml exec web php plugins/passkeys/bin/passkeys.php enroll YOUR_TEST_LOGIN
+   docker compose -f tests/integration.yaml -f tests/real.yaml run --rm -T admin enroll YOUR_TEST_LOGIN
    ```
 
 4. [Enroll](docs/USERS.md), sign out and sign back in. Send yourself a message with an attachment. Check that you can read it and download the attachment.
 5. Save a draft, let the session expire and check the draft after signing in again. Add a spare passkey on a second device.
 6. Sign in with two browsers. Repeat the invitation command and check that both browsers lose access. Enroll again with the new code.
 
+Both local stacks store PostgreSQL data in memory. **Stopping or replacing the database container erases local enrollments.** Use the start scripts for upgrades. They preserve a running database and apply the migration in place. Keep the generated keys and secret files private.
+
 The production site has a different web address, so users must enroll there separately.
 
-To stop the pilot and **delete its local Compose volumes**, run the following command. This leaves messages on the real mail server.
+To stop the pilot and **delete its local Compose volumes**, run the following command in the same shell. This leaves messages on the real mail server.
 
 ```sh
 docker compose -f tests/integration.yaml -f tests/real.yaml down -v
