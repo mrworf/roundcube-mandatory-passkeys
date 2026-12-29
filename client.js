@@ -13,17 +13,31 @@
             method: 'POST', cache: 'no-store', redirect: 'error',
             body: new URLSearchParams({...fields, _token: rcmail.env.request_token})
         });
-        if (!response.ok) throw Error('Request rejected');
+        if (!response.ok) throw Error('Request rejected: ' + step);
         if (response.status !== 204) return response.json();
     }
 
     async function outerKey(credential, usage) {
-        const bytes = credential.getClientExtensionResults().prf?.results?.first;
-        if (!bytes) throw Error('PRF');
+        const result = credential.getClientExtensionResults().prf?.results?.first;
+        // Some 1Password extensions return a plain number array (FS-5593).
+        // Check every byte before converting so invalid values cannot be truncated.
+        let bytes;
+        if (Array.isArray(result)) {
+            if (result.length !== 32) throw Error('PRF');
+            for (const byte of result) {
+                if (!Number.isInteger(byte) || byte < 0 || byte > 255) throw Error('PRF');
+            }
+            bytes = Uint8Array.from(result);
+        } else if (ArrayBuffer.isView(result)) {
+            bytes = new Uint8Array(result.buffer, result.byteOffset, result.byteLength);
+        } else if (result instanceof ArrayBuffer) {
+            bytes = new Uint8Array(result);
+        }
+        if (bytes?.byteLength !== 32) throw Error('PRF');
         try {
             return await crypto.subtle.importKey('raw', bytes, 'AES-GCM', false, [usage]);
         } finally {
-            new Uint8Array(bytes).fill(0);
+            bytes.fill(0);
         }
     }
 
@@ -51,12 +65,14 @@
         let source = credential;
         const extension = credential.getClientExtensionResults().prf;
         if (!extension?.results?.first) {
-            if (!extension?.enabled) throw Error('PRF');
+            if (extension?.enabled === false) throw Error('PRF');
+            show('Select the passkey you just created to finish protecting this mailbox.');
             source = await navigator.credentials.get({publicKey: {
-                challenge: crypto.getRandomValues(new Uint8Array(32)), userVerification: 'required',
+                rpId: publicKey.rp.id, timeout: 60000, challenge: crypto.getRandomValues(new Uint8Array(32)), userVerification: 'required',
                 allowCredentials: [{type: 'public-key', id: credential.rawId}], extensions: prf
             }});
         }
+        if (source.id !== credential.id) throw Error('Wrong credential');
         const key = await outerKey(source, 'encrypt');
         const iv = crypto.getRandomValues(new Uint8Array(12));
         const ciphertext = await crypto.subtle.encrypt({
@@ -79,18 +95,40 @@
         form.remove();
     }
 
+    function show(message, failed = false) {
+        const status = element('status');
+        status.textContent = message;
+        status.classList.toggle('mp-error', failed);
+        if (failed) element('help').open = true;
+        status.scrollIntoView({block:'nearest'});
+    }
+
     function attach(button, callback) {
         button.addEventListener('click', async event => {
             event.preventDefault();
             button.disabled = true;
-            element('status').textContent = 'Follow your authenticator’s instructions.';
+            show('Follow your authenticator’s instructions.');
             try {
                 await callback();
             } catch (error) {
-                element('status').textContent = error.message === 'PRF'
-                    ? 'This browser or passkey does not support PRF.'
-                    : 'Could not complete the request. A redeemed invitation cannot be reused.';
-                element('help').open = true;
+                let message = 'This step did not finish. Please try again.';
+                if (error.message === 'PRF') {
+                    message = 'Your passkey provider did not return usable PRF data. Update the extension or use another PRF-capable passkey.';
+                } else if (error.message === 'Request rejected: begin') {
+                    message = 'Check your mailbox, password and invitation. Invitations are single-use.';
+                } else if (error.message === 'Request rejected: assert') {
+                    message = 'Webmail could not verify that passkey. Choose a registered key or request a new invitation.';
+                } else if (error.name === 'NotAllowedError') {
+                    message = 'The passkey prompt timed out or was canceled.';
+                } else if (error.name === 'OperationError') {
+                    message = 'This passkey could not unlock the mailbox.';
+                } else if (error.message === 'Missing name or browser support') {
+                    message = 'Enter a passkey name and use a browser that supports WebAuthn.';
+                }
+                if (button.id === 'mp-enroll' && button.dataset.redeemed) {
+                    message += ' Enrollment is incomplete. Request a fresh invitation before trying again.';
+                }
+                show(message, true);
             } finally {
                 button.disabled = false;
             }
@@ -101,12 +139,15 @@
         if (element('sign')) {
             attach(element('sign'), async () => signIn(await prove((await request('challenge')).options)));
             attach(element('enroll'), async () => {
+                delete element('enroll').dataset.redeemed;
                 const name = element('name').value.trim();
                 if (!name || !window.PublicKeyCredential?.parseCreationOptionsFromJSON) throw Error('Missing name or browser support');
                 const pending = request('begin', {mailbox:element('mailbox').value,
                     password:element('password').value, invitation:element('invitation').value.trim()});
                 element('password').value = element('invitation').value = '';
-                const {options} = await create(await pending, name);
+                const setup = await pending;
+                element('enroll').dataset.redeemed = 'yes';
+                const {options} = await create(setup, name);
                 element('status').textContent = 'Verify your new passkey to sign in.';
                 signIn(await prove(options));
             });

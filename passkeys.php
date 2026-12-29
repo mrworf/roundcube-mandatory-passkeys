@@ -212,13 +212,13 @@ final class passkeys extends rcube_plugin
         <section class="mp">
           <button type="button" id="mp-sign" class="btn btn-primary btn-block">Sign in with a passkey</button>
           <details><summary>Enroll using an invitation</summary>
-            <label>Mailbox<input class="form-control" id="mp-mailbox" autocomplete="username"></label>
-            <label>Invitation<input class="form-control" id="mp-invitation" type="password" autocomplete="off"></label>
-            <label>Mailbox password<input class="form-control" id="mp-password" type="password" autocomplete="current-password"></label>
-            <label>Passkey name<input class="form-control" id="mp-name" maxlength="128"></label>
+            <label>Mailbox<input data-1p-ignore autocomplete="off" class="form-control" id="mp-mailbox"></label>
+            <label>Invitation<input data-1p-ignore autocomplete="off" class="form-control" id="mp-invitation" type="password"></label>
+            <label>Mailbox password<input data-1p-ignore autocomplete="off" class="form-control" id="mp-password" type="password"></label>
+            <label>Passkey name<input data-1p-ignore autocomplete="off" class="form-control" id="mp-name" maxlength="128"></label>
             <button type="button" class="btn btn-secondary" id="mp-enroll">Create passkey</button>
           </details>
-          <p role="status" id="mp-status"></p>
+          <div role="status" aria-live="polite" id="mp-status"></div>
           <noscript>JavaScript and a PRF-capable passkey are required.</noscript>
         HTML;
         $args['inputs'] = [];
@@ -258,6 +258,6 @@ final class passkeys extends rcube_plugin
                 (count($rows)===1 ? ' disabled title="Keep at least one verified passkey"' : '').'>Delete</button></td></tr>';
         }
         return $html.'</tbody></table><button class="btn btn-primary" data-op="add">Add passkey</button>
-            <p role="status" id="mp-status"></p>'.$this->help().'</section>';
+            <div role="status" aria-live="polite" id="mp-status"></div>'.$this->help().'</section>';
     }
 }

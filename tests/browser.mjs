@@ -8,8 +8,24 @@ const issue=user=>compose('web','php','plugins/passkeys/bin/passkeys.php','enrol
 const stack=(args,env={})=>execFileSync('docker',['compose','-f','integration.yaml',...args],
     {env:{...process.env,...env},stdio:'pipe'});
 const browser=await chromium.launch({executablePath:process.env.CHROME_BIN});
-async function client(prf=true) {
+async function client(prf=true, format='native') {
     const context=await browser.newContext({ignoreHTTPSErrors:true,timezoneId:'Pacific/Auckland'});
+    // Reproduce the shape reported for 1Password FS-5593 without
+    // exporting any PRF bytes outside of the browser.
+    if (format !== 'native') await context.addInitScript(format => {
+        const api = PublicKeyCredential.prototype;
+        const read = api.getClientExtensionResults;
+        api.getClientExtensionResults = function () {
+            const extensions = read.call(this);
+            if (format === 'get-only' && this.response instanceof AuthenticatorAttestationResponse) {
+                delete extensions.prf;
+            } else if (extensions.prf?.results?.first) {
+                const bytes = Array.from(new Uint8Array(extensions.prf.results.first));
+                extensions.prf.results.first = format === 'invalid' ? [...bytes.slice(1), 256] : bytes;
+            }
+            return extensions;
+        };
+    }, format);
     const page=await context.newPage();
     page.setDefaultTimeout(8000);
     const cdp=await context.newCDPSession(page);
@@ -59,7 +75,15 @@ try {
     await fill(unsupported,'lee','orchid');
     await check.waitForFunction(()=>document.querySelector('#mp-status').textContent.includes('PRF'));
     console.log('PASS help, password denial, invalid CSRF and unsupported PRF');
-    const lee=await client();
+    assert.ok(await check.locator('#mp-status').isVisible());
+    assert.equal(await check.locator('.mp input[data-1p-ignore][autocomplete=off]').count(),4);
+    const malformed=await client(true,'invalid');
+    await fill(malformed,'lee','orchid');
+    await malformed.page.locator('#mp-status.mp-error').waitFor();
+    assert.match(await malformed.page.locator('#mp-status').textContent(),/PRF/);
+    assert.equal(malformed.logins.length,0);
+    console.log('PASS invalid PRF bytes rejected with visible recovery guidance');
+    const lee=await client(true,'array');
     const sensitive = [];
     lee.page.on('request',r=>{
         if (r.url().includes('plugin.mp-begin')) sensitive.push(r.postDataJSON().invitation);
@@ -83,6 +107,10 @@ try {
     assert.equal(sensitive.length,2);
     assert.ok(['orchid',...sensitive].every(value=>value && !snapshot.includes(value) && !logs.includes(value)));
     console.log('PASS plugin data dump and HTTP logs exclude test password, invitation and intermediate');
+    console.log('PASS 1Password-style array PRF on create and get');
+    const fallback=await client(true,'get-only');
+    await enroll(fallback,'sam','peach');
+    console.log('PASS PRF retrieved in separate prompt when creation omits extension');
     const sam=await client();
     await enroll(sam,'sam','peach');
     const sent=await page.evaluate(async()=>{

@@ -8,3 +8,8 @@
 .mp-list td { overflow-wrap:anywhere; }
 .mp-list small { display:block; font-weight:bold; }
 .mp-list button { margin:.2rem; }
+.mp #mp-status:not(:empty) { padding:.75rem; background:rgba(0,130,180,.09); border-left:3px solid #0086ac; }
+.mp #mp-status.mp-error { background:rgba(220,70,30,.1); border-color:#d65427; }
+.task-login #layout-content:has(.mp) { overflow-y:auto; }
+.task-login:has(.mp details[open]) #logo { top:2vh; }
+.task-login #login-form:has(.mp details[open]) { top:4vh; padding-bottom:2rem; }
