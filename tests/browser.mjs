@@ -44,16 +44,23 @@ async function client(prf=true, format='native') {
     return {page,cdp,authenticatorId,logins};
 }
 async function fill({page},user,password,token=issue(user)) {
-    await page.locator('summary').first().click();
-    for (const [field,value] of Object.entries({mailbox:user+'@example.org',name:user+' main',invitation:token,password})) {
-        await page.fill('#mp-'+field,value);
-    }
+    await page.click('#mp-fields');
+    const step=page.locator('#mp-step [aria-current=step]');
+    assert.equal(await step.innerText(),'Mailbox');
+    await page.fill('#mp-mailbox',user+'@example.org');
+    await page.fill('#mp-name',user+' main');
+    await page.click('#mp-next');
+    assert.equal(await step.innerText(),'Create');
+    await page.fill('#mp-invitation',token);
+    await page.fill('#mp-password',password);
     await page.click('#mp-enroll');
 }
 async function enroll(client,user,password) {
     const {page}=client;
     await fill(client,user,password);
     await page.locator('#mp-continue').waitFor();
+    assert.equal(await page.locator('#mp-step [aria-current=step]').innerText(),'Sign in');
+    for (const id of ['invitation','password']) assert.equal(await page.inputValue('#mp-'+id),'');
     assert.equal(await page.locator('#mp-heading').innerText(),'Passkey saved');
     assert.match(await page.locator('#mp-instructions').innerText(),/localhost/);
     assert.equal(await page.locator('#mp-fields').isVisible(),false);
@@ -78,6 +85,23 @@ try {
     },{action,fields});
     assert.equal(await tryPost(check,'login',{_user:'lee@example.org',_pass:'orchid'}),403);
     assert.equal(await tryPost(check,'plugin.mp-challenge',{_token:'invalid'}),403);
+    await check.click('#mp-fields');
+    await check.fill('#mp-mailbox','lee@example.org');
+    await check.fill('#mp-name','  ');
+    await check.click('#mp-next');
+    assert.ok(await check.locator('#mp-identity').isVisible());
+    await check.fill('#mp-name','First key');
+    await check.press('#mp-name','Enter');
+    await check.fill('#mp-invitation','unused');
+    await check.fill('#mp-password','unused');
+    await check.click('#mp-back');
+    assert.equal(await check.inputValue('#mp-name'),'First key');
+    await check.click('#mp-next');
+    for (const id of ['invitation','password']) assert.equal(await check.inputValue('#mp-'+id),'');
+    await check.click('#mp-cancel');
+    assert.ok(await check.locator('#mp-sign').isVisible());
+    assert.equal(await check.inputValue('#mp-mailbox'),'');
+    console.log('PASS enrollment wizard validation, keyboard, back, secret clearing and cancel');
     const previous=issue('lee');
     const replacement=issue('lee');
     assert.equal(await tryPost(check,'plugin.mp-begin',{

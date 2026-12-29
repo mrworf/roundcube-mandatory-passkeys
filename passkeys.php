@@ -211,18 +211,25 @@ final class passkeys extends rcube_plugin
         $content = <<<'HTML'
         <section class="mp">
           <button type="button" id="mp-sign" class="btn btn-primary btn-block">Sign in with a passkey</button>
-          <details id="mp-fields"><summary>Enroll using an invitation</summary>
-            <label>Mailbox<input data-1p-ignore autocomplete="off" class="form-control" id="mp-mailbox"></label>
-            <label>Invitation<input data-1p-ignore autocomplete="off" class="form-control" id="mp-invitation" type="password"></label>
-            <label>Mailbox password<input data-1p-ignore autocomplete="off" class="form-control" id="mp-password" type="password"></label>
-            <label>Passkey name<input data-1p-ignore autocomplete="off" class="form-control" id="mp-name" maxlength="128"></label>
-            <p id="mp-preview">First save your passkey. Then sign in with it to open your mailbox.</p>
-            <button type="button" class="btn btn-secondary btn-block" id="mp-enroll" aria-describedby="mp-preview">Create passkey</button>
-          </details>
+          <button type="button" id="mp-fields" class="btn btn-link btn-block">Enroll using an invitation</button>
           <div id="mp-progress" hidden>
-            <div id="mp-step"></div>
-            <h2 id="mp-heading" tabindex="-1"></h2>
+            <ol class="mp-steps" aria-label="Enrollment progress" id="mp-step">
+              <li>Mailbox</li><li>Create</li><li>Sign in</li>
+            </ol>
+            <h2 id="mp-heading" tabindex="-1" aria-describedby="mp-instructions"></h2>
             <p id="mp-instructions"></p>
+            <div id="mp-identity">
+              <label>Mailbox<input data-1p-ignore autocomplete="off" class="form-control" id="mp-mailbox"></label>
+              <label>Passkey name<input data-1p-ignore autocomplete="off" class="form-control" id="mp-name" maxlength="128" placeholder="For example, Personal laptop"></label>
+              <button type="button" class="btn btn-primary btn-block" id="mp-next">Continue</button>
+            </div>
+            <div id="mp-secrets" hidden>
+              <label>Invitation code<input data-1p-ignore autocomplete="off" class="form-control" id="mp-invitation" type="password"></label>
+              <label>Mailbox password<input data-1p-ignore autocomplete="off" class="form-control" id="mp-password" type="password"></label>
+              <button type="button" class="btn btn-primary btn-block" id="mp-enroll">Create passkey</button>
+              <button type="button" class="btn btn-link" id="mp-back">Back</button>
+            </div>
+            <button type="button" class="btn btn-link" id="mp-cancel">Cancel</button>
             <button type="button" id="mp-continue" hidden class="btn btn-primary btn-block" aria-describedby="mp-instructions">Continue to sign in</button>
           </div>
           <div role="status" aria-live="polite" id="mp-status"></div>
@@ -269,7 +276,7 @@ final class passkeys extends rcube_plugin
         </div>
         <section id="mp-flow" aria-labelledby="mp-flow-title" hidden>
           <h2 id="mp-flow-title"></h2>
-          <ol aria-label="Progress"></ol>
+          <ol class="mp-steps" aria-label="Progress"></ol>
           <h3 id="mp-flow-heading" tabindex="-1" aria-describedby="mp-flow-guide"></h3>
           <p id="mp-flow-guide"></p>
           <div id="mp-flow-label" hidden>

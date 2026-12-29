@@ -3,8 +3,8 @@
 You need your mailbox password once, a current invitation from your administrator and a browser and authenticator that support passkey user verification and PRF. Never send your invitation or password to support.
 
 1. Open the webmail address your administrator gave you. Select **Enroll using an invitation**.
-2. Enter your mailbox login in its usual format. Paste the invitation, enter your mailbox password and give your passkey a recognizable name.
-3. Select **Create passkey**. Confirm the browser prompt. Some devices prompt again to finish protecting the key.
+2. Enter your mailbox login in its usual format and give your passkey a recognizable name. Select **Continue**.
+3. Check the mailbox and name. Paste your invitation code and enter your mailbox password. Select **Create passkey** and follow the prompts to save it. Some devices prompt again to finish protecting the key.
 4. When you see **Passkey saved**, select **Continue to sign in** within two minutes. Choose the key you just created and approve the sign-in for your webmail site. Decline unexpected prompts. Your mailbox opens after verification.
 5. Next time choose **Sign in with a passkey** and select the appropriate account.
 

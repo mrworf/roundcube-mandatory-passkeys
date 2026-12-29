@@ -11,14 +11,13 @@
 .mp #mp-status:not(:empty) { padding:.75rem; background:rgba(0,130,180,.09); border-left:3px solid #0086ac; }
 .mp #mp-status.mp-error { background:rgba(220,70,30,.1); border-color:#d65427; }
 .task-login #layout-content:has(.mp) { overflow-y:auto; }
-.task-login:has(.mp details[open]) #logo { top:2vh; }
-.task-login #login-form:has(.mp details[open]) { top:4vh; padding-bottom:2rem; }
+.task-login:has(.mp details[open], #mp-progress:not([hidden])) #logo { top:2vh; }
+.task-login #login-form:has(.mp details[open], #mp-progress:not([hidden])) { top:4vh; padding-bottom:2rem; }
 .mp [hidden] { display:none !important; }
 #mp-progress { overflow-wrap:anywhere; }
-#mp-step { color:#007fa4; font-weight:600; margin-bottom:.5rem; }
+#mp-progress button { white-space:normal; }
 #mp-heading { font-size:1.4rem; margin-bottom:.75rem; }
-#mp-instructions, #mp-preview { margin-bottom:1rem; }
-#mp-continue { white-space:normal; }
+#mp-instructions { margin-bottom:1rem; }
 .mp .mp-busy { display:flex; align-items:center; gap:.75rem; }
 .mp .mp-busy::before {
     content:"";
@@ -36,11 +35,11 @@
 
 #mp-flow { max-width:34rem; margin:1rem auto; overflow-wrap:anywhere; }
 #mp-flow h2 { font-size:1.55rem; }
-#mp-flow ol { display:flex; padding:0; gap:.5rem; margin:1.5rem 0; list-style:none; }
-#mp-flow li { flex:1; border-top:.25rem solid #89959c66; padding-top:.45rem; font-size:.9rem; }
-#mp-flow li[aria-current] { border-color:#0086ac; font-weight:700; }
-#mp-flow li.mp-done { border-color:#29916a; }
-#mp-flow li.mp-done::before { content:"✓ "; }
+.mp .mp-steps { display:flex; padding:0; gap:.5rem; margin:1.5rem 0; list-style:none; }
+.mp .mp-steps li { flex:1; border-top:.25rem solid #89959c66; padding-top:.45rem; font-size:.9rem; }
+.mp .mp-steps li[aria-current] { border-color:#0086ac; font-weight:700; }
+.mp .mp-steps li.mp-done { border-color:#29916a; }
+.mp .mp-steps li.mp-done::before { content:"✓ "; }
 #mp-flow h3 { font-size:1.2rem; margin-bottom:.5rem; }
 #mp-flow-label label { margin-bottom:.25rem; font-weight:600; }
 #mp-flow .mp-actions { display:flex; align-items:center; flex-wrap:wrap; gap:.5rem; margin-top:1.25rem; }

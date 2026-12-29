@@ -116,25 +116,76 @@
         if (!busy) element('status').classList.remove('mp-busy');
     }
 
-    function enrollmentScreen(active) {
-        loginScreen(active);
-        element('progress').hidden = !active;
+    function markStep(list, index) {
+        list.querySelectorAll('li').forEach((item, i) => {
+            item.classList.toggle('mp-done', i < index);
+            if (i === index) item.setAttribute('aria-current','step');
+            else item.removeAttribute('aria-current');
+        });
+    }
+
+    function enrollmentStep(index, title, instructions) {
+        loginScreen(true);
+        element('progress').hidden = false;
+        markStep(element('step'), index);
+        element('heading').textContent = title;
+        element('instructions').textContent = instructions;
+        element('identity').hidden = index !== 0;
+        element('secrets').hidden = index !== 1;
+        element('cancel').hidden = index === 2;
         element('continue').hidden = true;
-        if (active) {
-            element('step').textContent = 'Step 1 of 2';
-            element('heading').textContent = 'Create your passkey';
-            element('instructions').textContent = 'Save the passkey in your browser or password manager. You may be asked to confirm it again during setup.';
-            element('heading').focus();
+        progress('');
+        element('heading').focus();
+    }
+
+    function clearSecrets() {
+        element('password').value = element('invitation').value = '';
+    }
+
+    function closeEnrollment() {
+        clearSecrets();
+        element('mailbox').value = element('name').value = '';
+        element('progress').hidden = true;
+        element('instructions').textContent = '';
+        loginScreen(false);
+        element('fields').focus();
+    }
+
+    function setupEnrollment() {
+        function firstStep() {
+            clearSecrets();
+            element('help').open = false;
+            enrollmentStep(0, 'Set up your passkey',
+                'Enter your usual mailbox login and give this passkey a name you’ll recognize. You’ll need your invitation and mailbox password next.');
+        }
+        element('fields').onclick = element('back').onclick = firstStep;
+        element('cancel').onclick = closeEnrollment;
+        element('next').onclick = () => {
+            for (const id of ['mailbox','name']) {
+                if (!element(id).value.trim()) {
+                    show(id === 'mailbox' ? 'Enter your mailbox login.' : 'Enter a name for this passkey.');
+                    element(id).focus();
+                    return;
+                }
+            }
+            enrollmentStep(1, 'Create your passkey',
+                'Save “' + element('name').value.trim() + '” for ' + element('mailbox').value.trim()
+                + '. Once verified, your invitation is used. Follow the prompts to save the key, then sign in with it.');
+        };
+        for (const [group, action] of [['identity','next'], ['secrets','enroll']]) {
+            element(group).onkeydown = event => {
+                if (event.target.tagName === 'INPUT' && event.key === 'Enter' && !event.isComposing) {
+                    event.preventDefault();
+                    element(action).click();
+                }
+            };
         }
     }
 
     function confirmSignIn(options) {
         const next = element('continue');
         const site = options.rpId || location.hostname;
-        progress('');
-        element('step').textContent = 'Step 2 of 2';
-        element('heading').textContent = 'Passkey saved';
-        element('instructions').textContent = 'To open your mailbox, continue within two minutes and choose your new passkey. Approve the sign-in only if the prompt shows ' + site + '.';
+        enrollmentStep(2, 'Passkey saved', 'To open your mailbox, continue within two minutes and choose your new passkey. Approve the sign-in only if the prompt shows ' + site + '.');
         next.hidden = false;
         next.focus();
         return new Promise((resolve, reject) => {
@@ -178,7 +229,7 @@
                 }
                 if (error.message === 'Sign-in expired') message = 'The sign-in request expired.';
                 if (button.id === 'mp-sign') loginScreen(false);
-                if (button.id === 'mp-enroll') enrollmentScreen(false);
+                if (button.id === 'mp-enroll') closeEnrollment();
                 if (button.id === 'mp-enroll' && button.dataset.redeemed) {
                     message += ' Enrollment is incomplete. Request a fresh invitation before trying again.';
                 }
@@ -211,11 +262,7 @@
 
         function render(index, title, instructions, action) {
             stage = index;
-            list.querySelectorAll('li').forEach((item, i) => {
-                item.classList.toggle('mp-done', i < stage);
-                if (i === stage) item.setAttribute('aria-current','step');
-                else item.removeAttribute('aria-current');
-            });
+            markStep(list, stage);
             heading.textContent = title;
             guide.textContent = instructions;
             element('flow-label').hidden = !(intent === 'rename' && stage === 0 || intent === 'add' && stage === 1);
@@ -390,15 +437,20 @@
                 progress('Opening your mailbox…');
                 signIn(inner);
             });
+            setupEnrollment();
             attach(element('enroll'), async () => {
                 delete element('enroll').dataset.redeemed;
                 const name = element('name').value.trim();
                 if (!name || !window.PublicKeyCredential?.parseCreationOptionsFromJSON) throw Error('Missing name or browser support');
-                enrollmentScreen(true);
+                if (!element('invitation').value.trim() || !element('password').value) {
+                    show('Enter both your invitation code and mailbox password.');
+                    return;
+                }
+                element('secrets').hidden = element('cancel').hidden = true;
                 progress('Checking your invitation and mailbox password…');
-                const pending = request('begin', {mailbox:element('mailbox').value,
+                const pending = request('begin', {mailbox:element('mailbox').value.trim(),
                     password:element('password').value, invitation:element('invitation').value.trim()});
-                element('password').value = element('invitation').value = '';
+                clearSecrets();
                 const setup = await pending;
                 element('enroll').dataset.redeemed = 'yes';
                 progress('Follow the prompt to save your passkey. You’ll sign in with it next.');
