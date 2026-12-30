@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 const origin='https://localhost:8943';
 const compose=(...args)=>execFileSync('docker',['compose','-f','integration.yaml','exec','-T',...args],{encoding:'utf8'}).trim();
 const issue=user=>stack(['run','--rm','-T','--no-deps','admin','enroll',user+'@example.org']).toString().trim();
-const cleanup=()=>stack(['run','--rm','-T','--no-deps','--entrypoint','php','cleanup','plugins/passkeys/bin/passkeys.php','cleanup']);
+const cleanup=()=>stack(['run','--rm','-T','--no-deps','--entrypoint','php','cleanup','passkeys/bin/passkeys.php','cleanup']);
 const sql=query=>compose('db','psql','-U','postgres','-d','roundcube','-Atc',query);
 const stack=(args,env={})=>execFileSync('docker',['compose','-f','integration.yaml',...args],
     {env:{...process.env,...env},stdio:'pipe'});

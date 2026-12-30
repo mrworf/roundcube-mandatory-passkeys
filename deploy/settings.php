@@ -1,8 +1,8 @@
 <?php
 // SPDX-License-Identifier: GPL-3.0-or-later
-$hostname = require '/opt/mp-host.php';
+$hostname = require '/entrypoint-tasks/host.php';
 $mailHost = $hostname('MP_MAIL_HOST');
-return (require '/opt/mp-database.php') + [
+return (require '/entrypoint-tasks/database.php') + [
     'redis'=>'cache',
     'proxy'=>gethostbyname('gateway'),
     'imap_host'=>"ssl://{$mailHost}:993",
@@ -13,7 +13,7 @@ return (require '/opt/mp-database.php') + [
     'plugins'=>getenv('ROUNDCUBEMAIL_COMPOSER_PLUGINS')
         ? ['archive','zipdownload','banner_ics','contextmenu','show_folder_size','newmail_notifier','html5_notifier']
         : ['archive','zipdownload','newmail_notifier'],
-    'passkeys_help_message'=>null,
-    'passkeys_help_url'=>null,
-    'passkeys_help_email'=>null,
+    'passkeys_help_message'=>getenv('PASSKEYS_HELP_MESSAGE') ?: null,
+    'passkeys_help_url'=>getenv('PASSKEYS_HELP_URL') ?: null,
+    'passkeys_help_email'=>getenv('PASSKEYS_HELP_EMAIL') ?: null,
 ];

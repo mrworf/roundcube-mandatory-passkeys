@@ -1,5 +1,0 @@
-# SPDX-License-Identifier: GPL-3.0-or-later
-# Source checkouts build locally. The deployment bundle omits this override.
-services:
-  web:
-    build: {context: .., dockerfile: deploy/Dockerfile}

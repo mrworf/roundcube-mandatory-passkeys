@@ -10,3 +10,4 @@ node_modules/
 /tests/.lab-secrets/
 /dist/
 __pycache__/
+/tests/unit/

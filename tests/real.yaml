@@ -5,18 +5,16 @@ x-mail: &mail
 services:
   admin:
     environment: *mail
-    image: mp-manual-web:latest
-    volumes: !override ["./real.php:/etc/passkeys/settings.php:ro"]
+    volumes: !override ["./manual/hooks:/entrypoint-tasks:ro", "./real.php:/etc/passkeys/settings.php:ro"]
   cleanup:
     environment: *mail
-    image: mp-manual-web:latest
-    volumes: !override ["./real.php:/etc/passkeys/settings.php:ro"]
+    volumes: !override ["./manual/hooks:/entrypoint-tasks:ro", "./real.php:/etc/passkeys/settings.php:ro"]
     profiles: !reset []
   web:
-    image: mp-manual-web:latest
     environment:
       <<: *mail
     volumes: !override
+      - ./manual/hooks:/entrypoint-tasks:ro
       - ./real.php:/etc/passkeys/settings.php:ro
       - ./manual/server:/tls/server:ro
       - ./manual/session:/tls/session:ro

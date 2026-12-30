@@ -43,7 +43,6 @@ jobs:
     timeout-minutes: 20
     permissions:
       contents: write
-      packages: write
       id-token: write
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -56,13 +55,9 @@ jobs:
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
         with:
           cosign-release: v3.1.7
-      - name: Check the tested image and package
-        run: |
-          docker load -i dist/web.tar
-          mv dist/web.tar "$RUNNER_TEMP/web.tar"
-          test "$(docker image inspect -f '{{index .Config.Labels "org.opencontainers.image.revision"}}' mp-greenmail-web:latest)" = "$GITHUB_SHA"
-          ./bin/package.sh --verify "dist/passkeys-$GITHUB_SHA.tar.gz"
-      - name: Publish the tested image, sign and release
+      - name: Check the tested bundle against the tag
+        run: python3 -B bin/bundle.py "$GITHUB_REF_NAME" --check
+      - name: Sign the checksums and publish the GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
         run: ./bin/publish.sh

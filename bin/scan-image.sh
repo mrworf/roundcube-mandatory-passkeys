@@ -8,6 +8,9 @@ scanner=aquasec/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7e
 scan() {
     docker run --rm -v "$PWD/web.tar:/web.tar:ro" "$scanner" image --input /web.tar --no-progress "$@"
 }
+docker run --rm --network none -v "${2:?Pass the extracted plugin path}:/plugin:ro" "$scanner" \
+    fs --offline-scan --format cyclonedx --no-progress /plugin > plugin.cdx.json
+jq -e 'any(.components[]; .name == "lbuchs/webauthn" or .name == "webauthn")' plugin.cdx.json >/dev/null
 scan --format cyclonedx > image.cdx.json
 jq -e '.bomFormat == "CycloneDX" and (.components | length > 0)' image.cdx.json >/dev/null
 scan --scanners vuln --format json > vulnerabilities.json

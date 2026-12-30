@@ -6,6 +6,8 @@ cd "$(dirname "$0")"
 upstream=${ROUNDCUBE_DIR:-../../roundcubemail}
 export COMPOSE_FILE=compose.yaml
 git -C "$upstream" diff --exit-code 1.7.6 1.7.7 -- SQL/postgres.initial.sql SQL/postgres
+mkdir -p unit
+python3 -ISB stage.py unit
 trap 'docker compose down -v' EXIT
 docker compose up -d --wait store cache
 database=mp_v1

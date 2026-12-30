@@ -10,9 +10,9 @@ for name in server session; do
     test -s manual/$name || openssl rand -hex 32 > manual/$name
 done
 export COMPOSE_FILE=integration.yaml:real.yaml
-docker compose build web
 # Keep PostgreSQL and Redis running while updating roles and schema.
 docker compose stop gateway web cleanup
+python3 -ISB stage.py manual
 ./provision.sh manual
 docker compose up -d --no-recreate cache mail
 # Apply a new budget without restarting the volatile pilot session store.

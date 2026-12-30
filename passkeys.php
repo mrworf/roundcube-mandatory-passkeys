@@ -25,7 +25,7 @@ final class passkeys extends rcube_plugin
             $this->app = rcmail::get_instance();
             $p = $this->policy = require getenv('PASSKEYS_CONFIG');
             $config = $this->app->config;
-            Envelope::require(RCMAIL_VERSION==='1.7.7' && rcube_utils::https_check()
+            Envelope::require(MandatoryPasskeys\Compatibility::supports(RCMAIL_VERSION) && rcube_utils::https_check()
                 && 'https://'.$_SERVER['HTTP_HOST']===$p['origin']
                 && $config->get('imap_host')===$p['imap_host']
                 && $config->get('smtp_host')===$p['smtp_host']

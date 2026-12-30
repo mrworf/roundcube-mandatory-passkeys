@@ -120,3 +120,10 @@ check(str_contains($help(['passkeys_help_url'=>'javascript:invalid','passkeys_he
     'Contact administrator'), 'invalid support configuration uses default');
 require __DIR__.'/cleanup.php';
 require __DIR__.'/identity.php';
+
+foreach (['1.7.7', '1.7.8', '1.7.10', '1.7.100'] as $version) {
+    check(MandatoryPasskeys\Compatibility::supports($version), "supported maintenance version $version");
+}
+foreach (['1.7.6', '1.6.22', '1.8.0', '1.7.8-rc1', '1.7.7-dev', '1.7.07', "1.7.7\n"] as $version) {
+    check(!MandatoryPasskeys\Compatibility::supports($version), 'unsupported Roundcube version rejected');
+}

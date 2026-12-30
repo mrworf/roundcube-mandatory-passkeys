@@ -14,9 +14,9 @@ services:
       interval: 1s
       retries: 40
   suite:
-    build:
-      context: ..
-      dockerfile: tests/Dockerfile
+    image: roundcube/roundcubemail:${RC_APACHE_TAG:-1.7.7-apache}
+    working_dir: /suite
+    entrypoint: ["php"]
     depends_on:
       store:
         condition: service_healthy
@@ -24,6 +24,7 @@ services:
       PASSKEYS_CONFIG: /suite/tests/config.php
       MAILBOX_DOMAIN: example.org
     volumes:
+      - ./unit/hooks/passkeys/vendor:/suite/vendor:ro
       - ../src:/suite/src:ro
       - ../bin:/suite/bin:ro
       - ../tests:/suite/tests:ro

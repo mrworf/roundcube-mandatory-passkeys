@@ -10,9 +10,9 @@ To [set up your first passkey](docs/USERS.md#enroll-for-the-first-time), you’l
 
 ## Deploy on an existing Roundcube site
 
-For Portainer on Docker Standalone, follow the [deployment guide](docs/PORTAINER.md). It covers release verification, the existing PostgreSQL volume, proxy settings, invitations and recovery. Use the deployment bundle from [GitHub Releases](https://github.com/mrworf/roundcube-mandatory-passkeys/releases) when available. The plugin archive alone cannot enforce passkey sign-in.
+Use the **official Roundcube Apache image**. Paste the verified `stack.yaml` from a [GitHub release](https://github.com/mrworf/roundcube-mandatory-passkeys/releases) into Portainer and enter your site settings. The stack downloads the matching plugin and startup files, checks the download and prepares your existing PostgreSQL 16 database. You don’t need to build or maintain a Roundcube image.
 
-The [Docker Compose setup](deploy/compose.yaml) uses the Roundcube 1.7.7 Apache image, the Elastic skin, PostgreSQL 16 and a private Redis session store with persistence disabled. It requires an HTTPS proxy. The gateway checks that the plugin is working before forwarding requests.
+The [Portainer guide](docs/PORTAINER.md) covers Docker Standalone, the Elastic skin and an existing HTTPS proxy. The stack accepts stable Roundcube 1.7 releases from 1.7.7 onward with the supported database schema. A private Redis service holds sessions in memory. A gateway blocks webmail if the plugin fails to load. Installing the plugin archive alone omits this protection.
 
 1. [Prepare a copy of your site](docs/OPERATIONS.md#prepare-a-test-copy). Match your existing mailbox logins and configure the services, secrets and proxy.
 2. [Verify your setup](docs/REVIEW.md#site-checklist) with a dedicated mailbox. Check that password-only sign-in fails and that a passkey opens the correct profile.
@@ -53,7 +53,7 @@ GitHub runs the test and dependency workflows on pull requests, merge queue chan
 - The [Tests workflow](.github/workflows/tests.yml) checks database permissions, upgrades, sign-in and mail delivery with GreenMail. It also builds the plugin archive and tests the release verifier.
 - The [Dependency audit workflow](.github/workflows/dependencies.yml) checks the PHP packages in `composer.lock` and the browser test tools in `tests/package-lock.json` for known vulnerabilities. It runs daily as well, so new advisories can surface between code changes.
 
-The [release workflow](.github/workflows/release.yml) runs both checks for new version tags such as `v1.0.0`. It scans the tested image, signs the image digest and release checksums, and publishes a deployment bundle, a plugin archive and a software inventory. See [Publish a release](docs/RELEASES.md).
+The [release workflow](.github/workflows/release.yml) runs both checks for new version tags such as `v1.0.0`. It rehearses installation over local HTTPS, scans the official image and signs the checksums for the stack, plugin, deployment files and reports. See [Publish a release](docs/RELEASES.md).
 
 ## Test with GreenMail
 
@@ -61,7 +61,7 @@ GreenMail keeps test mail local. The browser tests use Playwright and Chromium w
 
 ### Run the full suite
 
-1. Install Docker with Compose, Git, a POSIX shell, OpenSSL, curl, Node.js 22 or later and npm.
+1. Install Docker with Compose, Python 3.12 or later, Git, a POSIX shell, OpenSSL, curl, Node.js 22 or later and npm.
 2. Place a Roundcube Git checkout at `../roundcubemail` with tags `1.7.6` and `1.7.7`. The upgrade test compares their PostgreSQL schemas. For a different location, export `ROUNDCUBE_DIR` with the absolute path.
 3. From this repository’s root, install Chromium once and run the suite.
 

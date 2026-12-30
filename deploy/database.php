@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 // Roundcube reads settings before it loads the plugin autoloader.
 if (!class_exists(\MandatoryPasskeys\Mailbox::class)) {
-    require_once '/usr/src/roundcubemail/plugins/passkeys/src/Mailbox.php';
+    require_once __DIR__.'/passkeys/src/Mailbox.php';
 }
 
 // Each service receives exactly one login. Only the web worker needs the staged copy.

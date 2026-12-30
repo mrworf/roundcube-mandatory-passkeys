@@ -1,6 +1,6 @@
 # Security review and test results
 
-**The plugin is available for use with Roundcube 1.7.7.** All 130 checks passed for revision `025c4a5`. These checks cover the plugin, its release archive and a simulated mail service. Use the [site checklist](#site-checklist) to verify your own configuration.
+The [deployment rehearsal](../tests/deployment.py) checks the official Roundcube image, release installer, private service roles and gateway with a disposable database. The results below describe earlier revisions. All 130 checks passed for revision `025c4a5`. These checks cover the plugin, its release archive and a simulated mail service. Use the [site checklist](#site-checklist) to verify your own configuration.
 
 The project has undergone code review and automated testing. It has not had an independent security audit. The [security guide](SECURITY.md) explains which systems must remain trustworthy and what happens if a component fails.
 
@@ -22,7 +22,7 @@ The [original review](SECURITY-REVIEW.md) covered revision `93499da`. Developers
 
 | Finding | What changed | What we verified |
 |---|---|---|
-| [SEC-01](SECURITY-REVIEW.md#sec-01) | Webmail, invitation commands and cleanup use separate database roles. Only the database service receives the administrator credentials. | We checked the grants, generated file permissions, sign-in, resets and cleanup. The runtime roles cannot edit existing audit entries. |
+| [SEC-01](SECURITY-REVIEW.md#sec-01) | Webmail, invitation commands and cleanup use separate database roles. The current stack limits administrator credentials to the database and a short-lived provisioning service. | We checked the grants, generated file permissions, sign-in, resets and cleanup. The runtime roles cannot edit existing audit entries. |
 | [SEC-02](SECURITY-REVIEW.md#sec-02) | The gateway discards the session created during a readiness check. Redis has a memory limit and the worker reports capacity warnings. | Repeated stylesheet requests left no sessions or cookies. Missing dependencies still blocked access. We have yet to measure production capacity. |
 | [SEC-03](SECURITY-REVIEW.md#sec-03) | Each operation has its own challenge and one-use approval. The server checks the action, key and reviewed names. | Two tabs renamed different keys. Conflicting changes to one key, mismatched details, duplicate submissions, expired approvals and a reset during a change all failed safely. |
 | [SEC-04](SECURITY-REVIEW.md#sec-04) | Deleting one key now queues cleanup in the same transaction. The worker can retry the job. | We interrupted cleanup, retried after a restart and checked unrelated sessions. Deleting the current key signed the user out. Old cookies failed and the spare worked. |

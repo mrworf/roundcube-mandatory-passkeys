@@ -1,68 +1,88 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Create the deployment bundle from a clean release commit and a GHCR digest."""
+"""Package the startup hooks, plugin and provisioning files. Never package Roundcube."""
 import argparse
+import gzip
 import io
 import re
 import tarfile
 
-from release import ROOT, command, revision
+from release import ROOT, command, members, revision, sha, verify
 
-# Include only reviewed inputs. Never walk local configuration or secret directories.
-FILES = (
-    'LICENSE', 'schema.sql', 'migrations/002.sql', 'tests/permissions.sql',
-    'docs/OPERATIONS.md', 'docs/PORTAINER.md', 'docs/USERS.md', 'docs/screenshots',
-    'docs/SECURITY.md', 'docs/REVIEW.md',
-    'deploy/compose.yaml', 'deploy/config.php', 'deploy/settings.php',
-    'deploy/proxy.template', 'deploy/portainer.env.example', 'deploy/roles.sql',
-    'deploy/create-secrets.sh', 'deploy/provision.sh',
-)
+# Source and destination paths are deliberately explicit. No site files or secrets.
+FILES = {
+    'deploy/install-web.sh': 'pre-setup/20-install',
+    'deploy/prepare-web.sh': 'pre-setup/10-password',
+    'deploy/protect-web.sh': 'post-setup/90-check',
+    'deploy/proxy.template': 'nginx/default.conf.template',
+    'deploy/bootstrap.sh': 'bootstrap.sh',
+    'deploy/admin.sh': 'admin.sh',
+    'deploy/roles.sql': 'roles.sql',
+    'schema.sql': 'schema.sql',
+    'tests/permissions.sql': 'permissions.sql',
+    'LICENSE': 'LICENSE',
+    **{'deploy/' + name: name for name in (
+        'check-version.php', 'check.php', 'guard.conf', 'config.php',
+        'database.php', 'settings.php', 'host.php')},
+}
 
 
-def bundle(version, image):
+def payload(plugin, commit=None):
+    files = {'passkeys/' + path: data for path, data in plugin.items()}
+    if commit:
+        sources = members(command('git', 'archive', commit, '--', *FILES), '')
+    else:
+        sources = {name: (ROOT / name).read_bytes() for name in FILES}
+    files.update({dest: sources[src] for src, dest in FILES.items()})
+    return files
+
+
+def encode(files):
+    stream = io.BytesIO()
+    with tarfile.open(fileobj=stream, mode='w') as package:
+        for path, data in sorted(files.items()):
+            info = tarfile.TarInfo(path)
+            info.size = len(data)
+            if path.startswith(('pre-setup/', 'post-setup/')):
+                info.mode = 0o755
+            package.addfile(info, io.BytesIO(data))
+    return gzip.compress(stream.getvalue(), mtime=0)
+
+
+def bundle(version, check=False):
     if not re.fullmatch(r'v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)', version):
         raise ValueError('Expected a release tag like v1.2.3')
-    if not re.fullmatch(r'ghcr\.io/[a-z0-9_.-]+/[a-z0-9_.-]+@sha256:[a-f0-9]{64}', image):
-        raise ValueError('Expected a GHCR image pinned by digest')
     commit = revision()
-    files = command('git', 'archive', commit, '--', *FILES)
-    prefix = 'passkeys-' + version
-    output = ROOT / 'dist' / f'{prefix}-deploy.tar.gz'
-    output.parent.mkdir(exist_ok=True)
-    with tarfile.open(fileobj=io.BytesIO(files)) as source, tarfile.open(output, 'w:gz') as dest:
-        for entry in source:
-            if entry.isdir():
-                continue
-            if not entry.isfile():
-                raise ValueError('Unexpected deployment file')
-            data = source.extractfile(entry).read()
-            if entry.name == 'deploy/compose.yaml':
-                text = data.decode()
-                # Portainer owns the project name and resolves mounts on the Docker host.
-                for key, value in (
-                    ('name: mandatory-webmail\n', ''),
-                    ('mandatory-webmail:1.7.7', image),
-                    ('MP_DEPLOY_DIR:-.', 'MP_DEPLOY_DIR:?Set the release directory'),
-                    ('MP_SECRET_DIR:-./secrets', 'MP_SECRET_DIR:?Set the secrets directory'),
-                ):
-                    if key not in text:
-                        raise ValueError('Missing Compose template field ' + key)
-                    text = text.replace(key, value)
-                data = text.encode()
-            info = tarfile.TarInfo(f'{prefix}/{entry.name}')
-            info.mode = 0o755 if entry.mode & 0o111 else 0o644
-            info.size = len(data)
-            dest.addfile(info, io.BytesIO(data))
-        data = f'{version}\n{commit}\n{image}\n'.encode()
-        info = tarfile.TarInfo(f'{prefix}/RELEASE')
-        info.size = len(data)
-        dest.addfile(info, io.BytesIO(data))
-    return output
+    dist = ROOT / 'dist'
+    plugin = dist / f'passkeys-{commit}.tar.gz'
+    verify(plugin, commit)
+    files = payload(members(gzip.decompress(plugin.read_bytes()), 'passkeys/', commit), commit)
+    files['RELEASE'] = f'{version}\n{commit}\n'.encode()
+    path = dist / f'passkeys-{version}-deploy.tar.gz'
+    if check:
+        # The publishing runner may use a different zlib version.
+        data = path.read_bytes()
+        if gzip.decompress(data) != gzip.decompress(encode(files)):
+            raise ValueError('Deployment bundle differs from the verified plugin and hooks')
+    else:
+        data = encode(files)
+        path.write_bytes(data)
+    template = command('git', 'show', commit + ':deploy/compose.yaml').decode()
+    digest = sha(data)
+    stack = template.replace('RELEASE_TAG', version).replace('RELEASE_SHA256', digest)
+    stack = stack.replace('release_payload', 'payload_' + digest[:16])
+    target = dist / 'stack.yaml'
+    if check:
+        if target.read_text() != stack:
+            raise ValueError('Stack does not match the deployment bundle')
+    else:
+        target.write_text(stack)
+    print(path)
 
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('version')
-    parser.add_argument('image')
+    parser.add_argument('--check', action='store_true')
     args = parser.parse_args()
-    print(bundle(args.version, args.image))
+    bundle(args.version, args.check)

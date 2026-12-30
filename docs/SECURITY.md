@@ -96,7 +96,7 @@ If both tabs try to rename **Laptop**, the first saved change wins. The other ta
 
 ## Implementation details for reviewers
 
-The plugin supports Roundcube 1.7.7. The [review record](REVIEW.md) describes the controls checked in the project and the fixes verified by automated tests. Use the [site checklist](REVIEW.md#site-checklist) to check your own deployment.
+The startup checks allow stable Roundcube 1.7 releases from 1.7.7 onward. A version check cannot prove that a new patch works with your site. The [review record](REVIEW.md) describes the controls checked in the project and the fixes verified by automated tests. Use the [site checklist](REVIEW.md#site-checklist) to check your own deployment.
 
 <details>
 <summary>How the server checks identity and approval</summary>
@@ -140,5 +140,11 @@ Runtime roles can append events and cannot edit past entries. [Database administ
 </details>
 
 ## How to check the plugin release
+
+[Verify the signed checksum list and stack](PORTAINER.md#2-verify-a-release) before pasting the stack into Portainer. A modified stack could substitute both a download and its expected checksum. The installer checks the downloaded archive against the checksum in the verified stack before extracting it. It has no database credentials. Only the installer can write the shared release files. The official image runs the startup hooks before Apache starts.
+
+The database and the temporary provisioning service receive the database owner’s credentials. Provisioning runs on a private network and prepares the separate keys and logins. Keep Docker and Portainer administration restricted. Anyone who can edit the stack can also change the code or access its keys.
+
+The release signature covers the recorded image reference. A moving Docker tag can point to a newer image later. Rehearse image changes independently of plugin updates.
 
 The [release check](OPERATIONS.md#build-and-verify-the-plugin-archive) compares the archive with the selected Git commit, the locked WebAuthn package metadata and the release manifest. It detects an old archive even when its own checksum is correct. Keep the manifest in a trusted location. This check does not authenticate the publisher or verify other Roundcube plugins.

@@ -38,6 +38,16 @@ jobs:
             refs/tags/1.7.6:refs/tags/1.7.6 refs/tags/1.7.7:refs/tags/1.7.7
           test "$(git -C "$ROUNDCUBE_DIR" rev-parse '1.7.6^{commit}')" = 1a6635100bb18c7184441f9230a8379e6e7b3e39
           test "$(git -C "$ROUNDCUBE_DIR" rev-parse '1.7.7^{commit}')" = 3b774bc6272db5eeb680a802d83eb75d86a6fbb6
+      - name: Build and verify the plugin and installer
+        run: |
+          version=v0.0.0
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then version="$GITHUB_REF_NAME"; fi
+          ./bin/package.sh
+          python3 -ISB tests/release.py "dist/passkeys-$GITHUB_SHA.tar.gz"
+          python3 -B bin/bundle.py "$version"
+          python3 -B bin/bundle.py "$version" --check
+          echo "MP_TEST_BUNDLE=$PWD/dist/passkeys-$version-deploy.tar.gz" >> "$GITHUB_ENV"
+          echo "RC_APACHE_TAG=1.7.x-apache" >> "$GITHUB_ENV"
       - name: Test services and database permissions
         run: ./tests/run.sh
       - name: Rehearse the schema upgrade
@@ -51,50 +61,35 @@ jobs:
         run: |
           ./tests/start.sh
           ./tests/browser.sh
-      - name: Exercise the deployment bundle on isolated networks
-        run: |
-          image=ghcr.io/example/webmail@sha256:$(printf '%064d' 0)
-          python3 -B bin/bundle.py v0.0.0 "$image"
-          python3 -ISB tests/deployment.py dist/passkeys-v0.0.0-deploy.tar.gz
-      - name: Package and scan the GreenMail-tested image
+      - name: Rehearse Portainer install with a local HTTPS release server
+        run: python3 -ISB tests/deployment.py "$MP_TEST_BUNDLE"
+      - name: Scan the upstream image and inventory the plugin separately
         if: github.event_name == 'push' && github.ref_type == 'tag'
         run: |
-          test "$(docker inspect -f '{{.Image}}' "$(docker compose -f tests/integration.yaml ps -q web)")" = "$(docker image inspect -f '{{.Id}}' mp-greenmail-web:latest)"
-          ./bin/package.sh --from-image mp-greenmail-web:latest
-          python3 -ISB tests/release.py "dist/passkeys-$GITHUB_SHA.tar.gz"
-          mkdir "$RUNNER_TEMP/candidate"
-          cp dist/passkeys-"$GITHUB_SHA".tar.gz* "$RUNNER_TEMP/candidate/"
-          docker save -o "$RUNNER_TEMP/candidate/web.tar" mp-greenmail-web:latest
-          ./bin/scan-image.sh "$RUNNER_TEMP/candidate"
+          base=$(docker inspect -f '{{.Image}}' "$(docker compose -f tests/integration.yaml ps -q web)")
+          docker image inspect -f '{{index .RepoDigests 0}}' "$base" > dist/roundcube-image.txt
+          docker save -o "$RUNNER_TEMP/web.tar" "$base"
+          ./bin/scan-image.sh "$RUNNER_TEMP" "$PWD/tests/local/hooks/passkeys"
+          cp "$RUNNER_TEMP"/{image.cdx.json,plugin.cdx.json,vulnerabilities.json} dist/
       - name: Attach the advisory report for review
         if: always() && github.event_name == 'push' && github.ref_type == 'tag'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: image-reports
-          path: ${{ runner.temp }}/candidate/*.json
+          path: |
+            ${{ runner.temp }}/vulnerabilities.json
+            ${{ runner.temp }}/image.cdx.json
+            ${{ runner.temp }}/plugin.cdx.json
           if-no-files-found: warn
-      - name: Hand the tested image to the publishing job
+      - name: Hand the tested plugin and stack to the publishing job
         if: github.event_name == 'push' && github.ref_type == 'tag'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: candidate-${{ github.sha }}
-          path: ${{ runner.temp }}/candidate/
+          path: dist/
           if-no-files-found: error
           retention-days: 7
           compression-level: 0
       - name: Stop the disposable lab
         if: always()
         run: docker compose -f tests/integration.yaml down -v --remove-orphans
-
-  release:
-    name: Build and verify the plugin archive
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        with:
-          persist-credentials: false
-      - name: Build the archive and test the verifier
-        run: |
-          ./bin/package.sh
-          python3 -ISB tests/release.py "dist/passkeys-$(git rev-parse HEAD).tar.gz"

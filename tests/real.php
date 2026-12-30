@@ -1,9 +1,9 @@
 <?php
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Manual testing only. No automation points to this service.
-$hostname = require '/opt/mp-host.php';
+$hostname = require '/entrypoint-tasks/host.php';
 $mailHost = $hostname('MP_MAIL_HOST');
-return (require '/opt/mp-database.php') + [
+return (require '/entrypoint-tasks/database.php') + [
     'redis'=>'cache', 'proxy'=>gethostbyname('gateway'),
     'imap_host'=>"ssl://{$mailHost}:993",
     'smtp_host'=>"tls://{$mailHost}:587",

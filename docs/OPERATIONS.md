@@ -1,8 +1,6 @@
 # Run and recover Roundcube with mandatory passkeys
 
-For a published image, follow [Deploy with Portainer](PORTAINER.md). The instructions below use a source checkout unless stated otherwise. The checkout includes a [build override](../deploy/compose.override.yaml). Run Compose from `deploy/` so it picks up both files.
-
-Use the [Compose configuration](../deploy/compose.yaml) to require passkeys on a Roundcube 1.7.7 site with Apache, PostgreSQL 16, Redis and an HTTPS proxy. Keep the gateway in front of Roundcube so a missing plugin cannot leave password sign-in available.
+Use [the Portainer guide](PORTAINER.md) for the official Roundcube Apache image. The commands below run in a shell in the named container. You can open that shell from Portainer. Keep the gateway in front of Roundcube so a missing plugin cannot leave password sign-in available.
 
 - **First installation** — [Prepare a copy of your site](#prepare-a-test-copy), [check your setup](REVIEW.md#site-checklist) and [switch the site to passkeys](#switch-the-site-to-passkeys).
 - **Existing installation** — [Update the plugin](#update-the-plugin-with-the-current-schema) or [upgrade the original schema](#upgrade-an-existing-passkey-installation).
@@ -16,22 +14,22 @@ Use the [Compose configuration](../deploy/compose.yaml) to require passkeys on a
 
 Use this procedure for a first invitation, a lost or expired code, five failed password checks, an interrupted enrollment after redemption, a lost final passkey or a changed mailbox password.
 
-1. From `deploy/` on the deployment host, replace `operator-id` with your operator ID and the example login with the verified login. Run **one** command. For a full email address with the default seven-day lifetime, use this example.
+1. In the **admin** console, replace `operator-id` with your operator ID and the example login with the verified login. Run **one** command. For a full email address with the default seven-day lifetime, use this example.
 
    ```sh
-   PASSKEYS_OPERATOR=operator-id docker compose run --rm -T admin enroll user@example.org
+   PASSKEYS_OPERATOR=operator-id passkeys enroll user@example.org
    ```
 
    For a local username and a 24-hour lifetime, use this example.
 
    ```sh
-   PASSKEYS_OPERATOR=operator-id docker compose run --rm -T admin enroll alice --expires 24h
+   PASSKEYS_OPERATOR=operator-id passkeys enroll alice --expires 24h
    ```
 
 2. Check the reported login, mail server, expiry time and number of removed keys. The command prints the invitation once. Send it privately through a separate trusted channel. Keep it out of tickets, terminal recordings and the mailbox the user cannot access.
 3. Share the [enrollment steps](USERS.md#enroll-for-the-first-time). Ask the user to confirm that they can sign in.
 
-The `admin` container exits after the command. Its Docker log driver is off to keep invitations out of container logs. Its redacted events appear on standard error and in PostgreSQL. Avoid recording the terminal or merging the two output streams.
+The `admin` container stays idle between commands. Its Docker log driver is off to keep invitations out of container logs. Its redacted events appear on standard error and in PostgreSQL. Avoid recording the terminal or merging the two output streams.
 
 For a custom lifetime, use a positive whole number followed by `h` for hours or `d` for days. Restrict Docker access to trusted operators. The caller supplies the operator ID, so compare it with Docker access logs. If you omit it, the command records its effective user ID.
 
@@ -47,10 +45,10 @@ The reset command writes an operation ID to standard error. Keep that ID for the
 
 ### If the command exits with status 3
 
-The reset succeeded and the new code is valid. Redis session cleanup is still pending. **Do not repeat the enrollment command.** The cleanup service retries every minute. To retry immediately, run this command.
+The reset succeeded and the new code is valid. Redis session cleanup is still pending. **Do not repeat the enrollment command.** The cleanup service retries every minute. To retry immediately, run this command in **cleanup**.
 
 ```sh
-docker compose exec -T cleanup php plugins/passkeys/bin/passkeys.php cleanup
+php /entrypoint-tasks/passkeys/bin/passkeys.php cleanup
 ```
 
 Check that the pending entry clears from `mp_cleanup`. If it remains, check Redis connectivity and the cleanup service logs.
@@ -59,7 +57,7 @@ Check that the pending entry clears from `mp_cleanup`. If it remains, check Redi
 
 Keep the original installation intact. Use a separate network, database copy, volume, secrets, hostname and passkey domain (relying party ID). Adjust the test copy’s proxy, origin and host settings together. **Never let two database servers use the same volume.** Keep the automated [GreenMail tests](../README.md#test-with-greenmail) away from production data.
 
-Record the current Roundcube version, plugin versions, database volume, trusted proxy address and IMAP host. Record the effective values of `login_lc`, `username_domain` and `username_domain_forced`. The image checks for Roundcube 1.7.7. Rehearse any database upgrade on the copy. Avoid downgrades.
+Record the current Roundcube version, plugin versions, database volume, trusted proxy address and IMAP host. Record the effective values of `login_lc`, `username_domain` and `username_domain_forced`. The installer accepts stable 1.7 releases from 1.7.7 onward. It checks for database version `2025092300` during provisioning. Rehearse any database upgrade on the copy. Avoid downgrades.
 
 ### Choose the login format
 
@@ -77,10 +75,10 @@ Set `MAILBOX_DOMAIN_FORCED=1` if every address must use the configured domain. T
 
 ### Check stored identities
 
-**Run this check before opening traffic after an upgrade, and before changing how the site maps logins.** First rehearse the proposed settings on an isolated copy. Recreate the web service with the proposed settings and current image. From `deploy/`, run the check against that running web container.
+**Run this check before opening traffic after an upgrade, and before changing how the site maps logins.** First rehearse the proposed settings on an isolated copy. Recreate the web service with the proposed settings and current image. Run the check in **web**.
 
 ```sh
-docker compose exec -T web php plugins/passkeys/bin/passkeys.php check-identities
+php /var/www/html/plugins/passkeys/bin/passkeys.php check-identities
 ```
 
 The command uses the web role in a read-only transaction. It checks stored passkey accounts and Roundcube profiles against the configured host, login format, domain and case rules. It identifies incompatible records by table type and numeric ID. It leaves accounts, invitations and profiles unchanged.
@@ -93,7 +91,7 @@ Stop on any error. Compare the reported IDs with your mailbox directory, restore
 
 ### Configure the services
 
-Create `deploy/.env` with the login settings above and the following values.
+Enter the [Portainer variables](PORTAINER.md#3-enter-the-site-settings), including the login settings above.
 
 | Variable | Value to supply |
 |---|---|
@@ -107,17 +105,17 @@ Create `deploy/.env` with the login settings above and the following values.
 
 Enter hostnames in lowercase without a scheme, path or port. Keep site names and credentials in local configuration. Never commit the `.env` file.
 
-The optional site configuration uses `radialapps/banner-ics`, `johndoh/contextmenu`, `jfcherng-roundcube/show-folder-size` and `kitist/html5_notifier`. The image entrypoint installs these packages. Test all four with `archive`, `zipdownload` and `newmail_notifier`. Load `passkeys` first. Keep the tested dependency lock and image digest. Prevent automatic updates from replacing tested components.
+The optional site configuration uses `radialapps/banner-ics`, `johndoh/contextmenu`, `jfcherng-roundcube/show-folder-size` and `kitist/html5_notifier`. The image entrypoint installs these packages. Test all four with `archive`, `zipdownload` and `newmail_notifier`. Load `passkeys` first. Record the resolved versions and image digest. The stack passes this list to Composer as supplied. It does not lock indirect dependencies. Prevent automatic updates from replacing tested components.
 
-Mount `/srv/roundcube` read-only. Create an empty `zz-passkeys.php` mount point there if it is missing. Check it for old credentials and conflicting settings. Make sure `zz-passkeys.php` runs after all other overrides.
+The stack mounts `/srv/roundcube` read-only. The startup hook links its PHP files into the official configuration directory. Remove old credentials and conflicting overrides. Reserve `zz-passkeys.php` for the plugin and keep all other overrides earlier in the load order. Use letters, digits, dots, underscores and hyphens in filenames.
 
 ### Set the help text
 
-In [deploy/settings.php](../deploy/settings.php), set any combination of `passkeys_help_message`, `passkeys_help_url` (HTTPS) and `passkeys_help_email`. If you omit all three or leave them as `null`, the English **Need help?** panel says “Please contact your administrator.” Check that users can reach support while signed out.
+Set any combination of `PASSKEYS_HELP_MESSAGE`, `PASSKEYS_HELP_URL` (HTTPS) and `PASSKEYS_HELP_EMAIL`. If you leave all three empty, the English **Need help?** panel says “Please contact your administrator.” Check that users can reach support while signed out.
 
 ### Protect the secrets
 
-Run `./create-secrets.sh` from `deploy/`. It creates missing passwords for three dedicated PostgreSQL roles and preserves existing files. Keep the directory private and the generated files readable only by their owner. Reserve the role names for this installation.
+On first installation, [provisioning](../deploy/bootstrap.sh) creates credentials for three dedicated PostgreSQL roles and two separate encryption keys. Only the database and the short-lived provisioning service receive the database administrator credentials. Restrict Docker and Portainer access, including access to stopped containers and backups.
 
 | Role | Service and permissions |
 |---|---|
@@ -125,14 +123,12 @@ Run `./create-secrets.sh` from `deploy/`. It creates missing passwords for three
 | `mp_admin` | Issues invitations, resets accounts and processes whole-generation resets. It has no access to the wrapping or session keys. |
 | `mp_cleanup_worker` | Processes queued jobs and appends audit events. It has no access to mailbox credentials. |
 
-Put the existing PostgreSQL administrator username and password in `deploy/secrets/db-user` and `deploy/secrets/db-password`. Only the database container mounts those two files. Remove any old database credentials from `/srv/roundcube` and replace old web containers with the new image. Rotate any previously shared administrator password using your database maintenance procedure. Updating a secret file alone does not change the password in an existing PostgreSQL cluster.
+Back up the three named volumes securely. Keep the key backups separate from the database and preserve file ownership and permissions. The stack name forms part of each volume name.
 
-The web container stages its own password in memory at `/run/mp/web-password`. Its startup scripts restrict the generated configuration to root and the PHP group. Restrict the separate wrapping and session keys to root and the PHP group. For example, use mode `0440` with group `www-data` if its numeric ID matches the container. Verify that PHP can read both keys.
+- `web_keys` holds `mp_password`, `wrapping_key`, `session_key` and a provisioning marker. Losing the wrapping key requires everyone to enroll again. Replacing the session key requires discarding active sessions.
+- `admin_keys` and `worker_keys` each hold their own `mp_password`.
 
-For a new installation, run `openssl rand -hex 32` separately for each key. Store the outputs in `deploy/secrets/wrapping-key` and `deploy/secrets/session-key`. **Never overwrite either key during an update.**
-
-- Back up the wrapping key separately from the database. Losing or replacing it requires everyone to enroll again.
-- If you replace the session key, clear all active sessions.
+The web container stages its password in memory at `/run/mp/web-password`. Remove any old database administrator credentials from site files. Rotate credentials previously shared with webmail through your database maintenance procedure. Changing a Portainer variable alone cannot change a password in an existing PostgreSQL cluster.
 
 ### Check the network
 
@@ -142,7 +138,7 @@ For a new installation, run `openssl rand -hex 32` separately for each key. Stor
 
 ## Update the plugin with the current schema
 
-If you already use schema version 2, these fixes require no database migration or new invitations. Keep the same web address, mail server, login rules and encryption keys. Update the deployment settings, Compose file and image together. Recreate the web and cleanup services with traffic blocked. [Check stored identities](#check-stored-identities) before issuing invitations or reopening access. Verify that an existing passkey opens the same profile.
+If you already use schema version 2, these fixes require no database migration or new invitations. Keep the same web address, mail server, login rules and encryption keys. With traffic blocked, update the stack using the [verified release](PORTAINER.md#5-update-or-recover). [Check stored identities](#check-stored-identities) before issuing invitations or reopening access. Verify that an existing passkey opens the same profile.
 
 ## Update the approval flow
 
@@ -150,28 +146,16 @@ If you already use the version 2 schema, this change needs no database migration
 
 ## Upgrade an existing passkey installation
 
-Use this procedure for a site that already has this plugin’s original `mp_` tables. Preserve the database, login rules, web address and both encryption keys. No new invitation is needed. A replacement Redis container signs users out.
+If your site already uses the release stack and schema version 2, [update the stack](#update-the-plugin-with-the-current-schema). Use the following steps for an older installation. Rehearse the change on a restored copy first.
 
-1. Rehearse on an isolated copy. Check that you can restore the database and keys. Set the three [site variables](#configure-the-services) for the web host, mail host and certificate. Complete [secret setup](#protect-the-secrets). Build the new web image from `deploy/`.
-2. Block public requests. Stop the old gateway, web and cleanup containers. Leave PostgreSQL running. Check the database name and owner. The commands below assume local administrator access inside the PostgreSQL container.
-3. Apply the [version 2 migration](../migrations/002.sql) once. Skip it if `mp_cleanup.operation_id` already exists and you verified the rest of the migration. The script preserves old audit entries and queued resets. Older events have no historical key references.
-
-   ```sh
-   docker compose exec -T roundcubedb psql -X -v ON_ERROR_STOP=1 -U "$(cat secrets/db-user)" -d roundcube < ../migrations/002.sql
-   ./provision.sh
-   ```
-
-4. Verify the roles and service settings as described below. Start `cache`, `web`, `cleanup` and `gateway` together. Keep traffic blocked until checks pass. [Check stored identities](#check-stored-identities). Test a previously enrolled key and check the same user ID, settings and passkey list. Review the queue and logs before reopening.
+1. Back up the database and secrets. Preserve the web address, login rules and mail host. Block traffic. Stop the old gateway, web service and cleanup worker.
+2. For the original schema only, apply [migration 002](../migrations/002.sql) once to the `roundcube` database as its owner with `psql -X -v ON_ERROR_STOP=1`. Verify the migration before continuing. It preserves queued resets, existing keys and older events. Skip it if you already have the full version 2 schema.
+3. Stop the old database server. Before starting the new stack, restore the [three key volumes](#protect-the-secrets) under the intended stack name. For the earlier file-based setup, copy `wrapping-key` and `session-key` into `web_keys` as `wrapping_key` and `session_key`. Copy the passwords for `mp_web`, `mp_admin` and `mp_cleanup_worker` as `mp_password` in their respective volumes. Each value must contain 64 lowercase hexadecimal characters. Leave the marker absent on this first import so provisioning applies the roles and passwords.
+4. [Deploy the stack](PORTAINER.md#4-deploy-and-check-the-result). Clear old sessions. Verify the same user ID, preferences and passkey list with a previously enrolled key. Check the queue and logs before reopening.
 
 ### Check database permissions
 
-Run [provision.sh](../deploy/provision.sh) after the Roundcube 1.7.7 tables and current plugin schema exist. It applies [roles.sql](../deploy/roles.sql) and sets the three passwords through PostgreSQL’s password prompt. Use a dedicated database. The script removes public schema creation rights and replaces table and sequence grants for the three runtime roles. It rejects roles with elevated privileges, inherited memberships or object ownership. Check existing public grants, local authentication rules, third-party plugin permissions and table prefixes before rollout.
-
-Run the following check as the database administrator. It stops on unexpected grants. Run any future database migrations as the owner before starting the restricted web service.
-
-```sh
-docker compose exec -T roundcubedb psql -X -v ON_ERROR_STOP=1 -U "$(cat secrets/db-user)" -d roundcube < ../tests/permissions.sql
-```
+Provisioning applies [roles.sql](../deploy/roles.sql) on initial setup and runs [permission checks](../tests/permissions.sql) and login checks on each run. Use a dedicated database. The role script removes public schema creation rights and replaces grants for the three runtime roles. Review public grants, memberships, ownership, local authentication rules and third-party plugin permissions. Run future schema upgrades as the owner before starting the restricted web service.
 
 ### Monitor cleanup and audit events
 
@@ -183,33 +167,28 @@ Restrict access to audit records, which can contain client IP addresses and oper
 
 ## Switch the site to passkeys
 
-Rehearse these steps on the copy first. Run Compose commands from `deploy/`. Validate the configuration and build the image before the maintenance window.
+Rehearse these steps on a copy first.
 
-```sh
-docker compose config --quiet
-docker compose build web
-```
-
-1. **Block external traffic.** During the maintenance window, confirm you can restore the backup. Stop the old web and database services. Check that the selected volume holds the expected initialized PostgreSQL 16 cluster. Keep the existing credentials and database name. Remove the old web container and its proxy route. Compose names the new container from the project and the `web` service.
-2. **Prepare storage.** Run `docker compose up -d roundcubedb cache`. Once PostgreSQL is ready, apply [schema.sql](../schema.sql) to the `roundcube` database once as its owner with `ON_ERROR_STOP` enabled. The script needs `pgcrypto` and creates tables with the `mp_` prefix. For this first installation, everyone needs an invitation. The script imports no old credentials. Run `./provision.sh` and [check database permissions](#check-database-permissions) before starting the application.
+1. **Block external traffic.** Check your backup, stop the old web and database services and remove the old proxy route. Retain the existing database volume.
+2. **Deploy the verified stack.** Follow the [Portainer guide](PORTAINER.md). Check that installation and provisioning exit successfully. The setup uses pgcrypto and creates `mp_` tables. It imports no old credentials. Back up the new keys.
 3. **Clear previous sessions.** For PostgreSQL sessions, clear only the verified Roundcube session table. Invalidate any old Redis session namespaces. Start the private Redis service empty with persistence off. Exclude sessions, request bodies and intermediate key data from backups and diagnostic captures. Apply existing retention rules to historical snapshots.
-4. **Start the application.** Run `docker compose up -d web cleanup gateway`. Keep public traffic blocked. Check the effective configuration and [stored identities](#check-stored-identities). The gateway checks readiness before forwarding requests. Confirm it denies access if the plugin or a required service is missing.
+4. **Check the application.** Keep public traffic blocked. Check the effective configuration and [stored identities](#check-stored-identities). The gateway checks readiness before forwarding requests. Confirm it denies access if the plugin or a required service is missing.
 5. **Test with a dedicated mailbox.** Check that a correct password alone cannot sign in. Test enrollment, spare keys, sending mail, attachments, polling, saved drafts, client IP reporting, network changes, reset and recovery. Compare the Roundcube user ID, preferences, identities, folders and address books with the original profile. Inspect logs at each proxy and service.
 6. **Open access once the [site checks](REVIEW.md#site-checklist) pass.** Send individual invitations through a separate trusted channel. Monitor HTTP denials, gateway checks, authentication failures, `mp_audit` events and the age and number of pending `mp_cleanup` jobs. Investigate persistent errors or a growing queue.
 
 ## Recover from a failed release
 
-Close the public route first. Use a tested image that requires passkeys and a compatible database. Keep password-only login disabled.
+Close the public route first. Restore the previous verified stack, its tested official image and the matching keys and database. Keep password-only login disabled.
 
 A restored backup may revive revoked keys or invitations. Before reopening, discard all sessions and issue a fresh invitation for every restored account. A reset leaves historical backups and copies on users’ devices intact.
 
 ## Upgrade or package a release
 
-Build each candidate from an unmodified upstream release in isolation. Review Roundcube hooks and session behavior before changing the candidate’s version check. Repeat the full test suite and site checks, including denial tests. The current build targets 1.7.7. The team has not evaluated Roundcube 1.6.
+Build each candidate from an unmodified upstream release in isolation. Review Roundcube hooks and session behavior before changing the candidate’s version check. Repeat the full test suite and site checks, including denial tests. Check the [version policy](../src/Compatibility.php) and database schema before adopting another release series.
 
 ### Build and verify the plugin archive
 
-Use a clean checkout of the commit you intend to release. You need Git, Docker and Python 3.9 or later. Run these commands from the project root.
+Use a clean checkout of the commit you intend to release. You need Git, Docker and Python 3.12 or later. Run these commands from the project root.
 
 ```sh
 ./bin/package.sh
@@ -224,6 +203,6 @@ Keep the license files with the plugin when you redistribute it. The verifier co
 
 To verify an existing release offline, use a clean checkout of the intended commit and run the `--verify` command with the path to the archive. Verification needs Git and Python. It reads the archive without unpacking or running its contents. The test command checks that altered copies fail. It leaves the original release intact.
 
-**Stop if verification fails.** Obtain a fresh copy from the trusted build or rebuild from the intended commit. A checksum alone can match an older release. The manifest is unsigned. Keep a trusted copy of it to check vendor file hashes independently of the download.
+**Stop if verification fails.** Obtain a fresh copy from the trusted build or rebuild from the intended commit. A checksum alone can match an older release. For a published release, [verify the signature](PORTAINER.md#2-verify-a-release) and check the manifest against the signed checksum list. Keep a trusted copy for local builds.
 
 Deploy the plugin with the matching gateway, settings and schema. The archive alone cannot block traffic if the plugin is missing. This check covers only the mandatory passkey plugin.

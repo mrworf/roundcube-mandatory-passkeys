@@ -1,9 +1,12 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-name: mandatory-webmail
-x-web-image: &web-image mandatory-webmail:1.7.7
+# Source template. Use stack.yaml from a signed GitHub release.
+x-roundcube: &roundcube roundcube/roundcubemail:${RC_APACHE_TAG:-1.7.x-apache}
+x-postgres: &postgres postgres:16-alpine@sha256:e7642ac3e515e24afb33f63eb6a21f3326e4c0ae6110129f5ef206ee48502c93
 x-hosts: &hosts
-  MP_WEB_HOST: ${MP_WEB_HOST:?Set the public webmail hostname}
+  MP_WEB_HOST: ${MP_WEB_HOST:?Set the webmail hostname}
   MP_MAIL_HOST: ${MP_MAIL_HOST:?Set the IMAP and SMTP hostname}
+  PASSKEYS_CONFIG: /entrypoint-tasks/settings.php
+  ROUNDCUBEMAIL_DB_HOST: roundcubedb
 x-identity: &identity
   MAILBOX_FORMAT: ${MAILBOX_FORMAT:?Set email or local}
   MAILBOX_DOMAIN: ${MAILBOX_DOMAIN:-}
@@ -11,106 +14,169 @@ x-identity: &identity
   LOGIN_LC: "${LOGIN_LC-2}"
 x-no-update: &no-update
   com.centurylinklabs.watchtower.enable: "false"
+x-ready: &ready
+  install: {condition: service_completed_successfully}
+  provision: {condition: service_completed_successfully}
+  cache: {condition: service_started}
+
 services:
+  install:
+    image: *roundcube
+    restart: "no"
+    labels: *no-update
+    networks: [download]
+    tmpfs: [/tmp]
+    volumes: ["release_payload:/stage"]
+    entrypoint:
+      - /bin/sh
+      - -ec
+      - |
+        echo 'RELEASE_SHA256' | grep -Eq '^[0-9a-f]{64}$$'
+        if test -f /stage/.archive; then
+          cp /stage/.archive /tmp/release
+        else
+          curl --proto '=https' --proto-redir '=https' --fail --location --silent --show-error --retry 3 --max-time 120 --max-filesize 33554432 -o /tmp/release https://github.com/mrworf/roundcube-mandatory-passkeys/releases/download/RELEASE_TAG/passkeys-RELEASE_TAG-deploy.tar.gz
+        fi
+        echo 'RELEASE_SHA256  /tmp/release' | sha256sum -c -
+        mkdir /tmp/verified
+        tar -xzf /tmp/release --no-same-owner -C /tmp/verified
+        mv /tmp/release /tmp/verified/.archive
+        php /tmp/verified/check-version.php /usr/src/roundcubemail
+        if ! test -f /stage/.archive; then
+          cp -a /tmp/verified/. /stage/
+        fi
+        diff -qr --no-dereference /tmp/verified /stage
+        test -x /stage/pre-setup/10-password
+        test -x /stage/pre-setup/20-install
+        test -x /stage/post-setup/90-check
+
   roundcubedb:
-    image: postgres:16-alpine@sha256:e7642ac3e515e24afb33f63eb6a21f3326e4c0ae6110129f5ef206ee48502c93
+    image: *postgres
     restart: unless-stopped
     labels: *no-update
+    networks: [private]
     environment:
       POSTGRES_DB: roundcube
-      POSTGRES_USER_FILE: /run/secrets/roundcube_db_user
-      POSTGRES_PASSWORD_FILE: /run/secrets/roundcube_db_password
-    secrets: [roundcube_db_user, roundcube_db_password]
-    volumes: [roundcube-db:/var/lib/postgresql/data]
+      POSTGRES_USER: ${POSTGRES_USER:?Set the existing database owner}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set the existing database password}
+    volumes: ["roundcube-db:/var/lib/postgresql/data"]
+    # Never silently initialize an empty cluster on the wrong volume.
+    entrypoint: ["sh","-ec","grep -qx 16 /var/lib/postgresql/data/PG_VERSION && exec docker-entrypoint.sh postgres"]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-d", "roundcube", "-U", "${POSTGRES_USER}"]
+      interval: 3s
+      retries: 40
+
+  provision:
+    image: *postgres
+    restart: "no"
+    labels: *no-update
     networks: [private]
+    depends_on:
+      install: {condition: service_completed_successfully}
+      roundcubedb: {condition: service_healthy}
+    environment:
+      PGHOST: roundcubedb
+      PGDATABASE: roundcube
+      PGUSER: ${POSTGRES_USER}
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+    volumes:
+      - release_payload:/entrypoint-tasks:ro
+      - web_keys:/keys/web
+      - admin_keys:/keys/admin
+      - worker_keys:/keys/worker
+    entrypoint: ["sh", "/entrypoint-tasks/bootstrap.sh"]
+
   cache:
     image: redis:7.4.12-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
     restart: unless-stopped
     labels: *no-update
     command: ["redis-server","--save","","--appendonly","no","--maxmemory","${MP_REDIS_MEMORY:-256mb}","--maxmemory-policy","noeviction"]
     networks: [private]
+
   web:
+    image: *roundcube
     tmpfs: [/run/mp]
-    image: *web-image
     restart: unless-stopped
     labels: *no-update
-    depends_on: [cache, roundcubedb]
+    depends_on: *ready
     networks: [private, outbound]
-    secrets:
-      - {source: mp_web_password, target: mp_password}
-      - wrapping_key
-      - session_key
     environment:
       <<: [*hosts, *identity]
       MP_ROLE: mp_web
       ROUNDCUBEMAIL_DB_TYPE: pgsql
-      ROUNDCUBEMAIL_DB_HOST: roundcubedb
       ROUNDCUBEMAIL_DB_NAME: roundcube
       ROUNDCUBEMAIL_SKIN: elastic
       ROUNDCUBEMAIL_UPLOAD_MAX_FILESIZE: 200M
       ROUNDCUBEMAIL_COMPOSER_PLUGINS: "${PINNED_PLUGINS:-}"
+      PASSKEYS_HELP_MESSAGE: "${PASSKEYS_HELP_MESSAGE:-}"
+      PASSKEYS_HELP_EMAIL: "${PASSKEYS_HELP_EMAIL:-}"
+      PASSKEYS_HELP_URL: "${PASSKEYS_HELP_URL:-}"
     volumes:
-      - ${MP_DEPLOY_DIR:-.}/settings.php:/etc/passkeys/settings.php:ro
-      - ${MP_SITE_CONFIG:-/srv/roundcube}:/var/roundcube/config:ro
-      - ${MP_DEPLOY_DIR:-.}/config.php:/var/roundcube/config/zz-passkeys.php:ro
+      - release_payload:/entrypoint-tasks:ro
+      - web_keys:/run/secrets:ro
+      - ${MP_SITE_CONFIG:-/srv/roundcube}:/etc/roundcube-site:ro
+
   gateway:
     image: nginx:alpine@sha256:25a0ee122bb000ec1286aa01f6dd34c8e01fb1a2c730e723398c513093cdc2c8
     restart: unless-stopped
     labels: *no-update
-    depends_on: [web]
+    depends_on:
+      install: {condition: service_completed_successfully}
+      web: {condition: service_started}
     networks: [private, common_network]
     expose: ["80"]
     environment:
       MP_WEB_HOST: ${MP_WEB_HOST}
       VIRTUAL_HOST: ${MP_WEB_HOST}
       VIRTUAL_PORT: "80"
-      CERT_NAME: ${MP_CERT_NAME:?Set the edge certificate name}
-      EDGE_IP: ${EDGE_IP:?Set trusted TLS proxy IP}
-    volumes:
-      - ${MP_DEPLOY_DIR:-.}/proxy.template:/etc/nginx/templates/default.conf.template:ro
+      CERT_NAME: ${MP_CERT_NAME:?Set the proxy certificate name}
+      EDGE_IP: ${EDGE_IP:?Set the fixed address of the HTTPS proxy}
+      NGINX_ENVSUBST_TEMPLATE_DIR: /entrypoint-tasks/nginx
+    volumes: ["release_payload:/entrypoint-tasks:ro"]
+    entrypoint: ["sh","-ec","test -s /entrypoint-tasks/nginx/default.conf.template && exec /docker-entrypoint.sh nginx -g 'daemon off;'"]
+
   admin:
-    image: *web-image
-    profiles: [admin]
+    image: *roundcube
+    restart: unless-stopped
+    labels: *no-update
     networks: [private]
     logging: {driver: none}
-    secrets:
-      - {source: mp_admin_password, target: mp_password}
-    volumes: ["${MP_DEPLOY_DIR:-.}/settings.php:/etc/passkeys/settings.php:ro"]
-    working_dir: /usr/src/roundcubemail
-    entrypoint: ["php","plugins/passkeys/bin/passkeys.php"]
+    depends_on: *ready
+    volumes:
+      - release_payload:/entrypoint-tasks:ro
+      - admin_keys:/run/secrets:ro
+    working_dir: /entrypoint-tasks
+    entrypoint: ["sh","-ec","install -m 0755 /entrypoint-tasks/admin.sh /usr/local/bin/passkeys && exec sleep infinity"]
     environment:
       <<: [*hosts, *identity]
       MP_ROLE: mp_admin
-      ROUNDCUBEMAIL_DB_HOST: roundcubedb
-      PASSKEYS_OPERATOR: ${PASSKEYS_OPERATOR:-}
+
   cleanup:
-    image: *web-image
+    image: *roundcube
     restart: unless-stopped
     labels: *no-update
-    depends_on: [web]
+    depends_on: *ready
     networks: [private]
-    secrets:
-      - {source: mp_cleanup_worker_password, target: mp_password}
-    volumes: ["${MP_DEPLOY_DIR:-.}/settings.php:/etc/passkeys/settings.php:ro"]
-    working_dir: /usr/src/roundcubemail
+    volumes:
+      - release_payload:/entrypoint-tasks:ro
+      - worker_keys:/run/secrets:ro
+    working_dir: /entrypoint-tasks
     environment:
       <<: *hosts
       MP_ROLE: mp_cleanup_worker
-      ROUNDCUBEMAIL_DB_HOST: roundcubedb
-    entrypoint: ["sh","-c","while true; do php plugins/passkeys/bin/passkeys.php cleanup; sleep 60; done"]
+    entrypoint: ["sh","-c","while true; do php passkeys/bin/passkeys.php cleanup; sleep 60; done"]
+
 networks:
   common_network: {external: true}
   private: {internal: true}
   outbound: {}
+  download: {}
 volumes:
+  release_payload: {}
+  web_keys: {}
+  admin_keys: {}
+  worker_keys: {}
   roundcube-db:
     external: true
     name: ${DATABASE_VOLUME:?Set the existing database volume explicitly}
-secrets:
-  roundcube_db_user: {file: "${MP_SECRET_DIR:-./secrets}/db-user"}
-  roundcube_db_password: {file: "${MP_SECRET_DIR:-./secrets}/db-password"}
-  wrapping_key: {file: "${MP_SECRET_DIR:-./secrets}/wrapping-key"}
-  session_key: {file: "${MP_SECRET_DIR:-./secrets}/session-key"}
-  mp_admin_password: {file: "${MP_SECRET_DIR:-./secrets}/mp_admin-password"}
-  mp_web_password: {file: "${MP_SECRET_DIR:-./secrets}/mp_web-password"}
-  mp_cleanup_worker_password: {file: "${MP_SECRET_DIR:-./secrets}/mp_cleanup_worker-password"}

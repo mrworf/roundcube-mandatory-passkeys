@@ -6,8 +6,8 @@ Use [the Portainer guide](PORTAINER.md) to install a release. This page is for m
 
 - Restrict creation, changes and deletion of `v*` tags to trusted maintainers. Protect `main` and review workflow changes. A tag must point to a commit on `main`.
 - Set up the GitHub [release environment](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments). Limit it to release tags. Configure a required reviewer if you want a pause to inspect the image report. The workflow does not create a review rule.
-- Allow the publishing job to write packages and releases and obtain a GitHub OIDC identity. GitHub issues temporary credentials. The job uses [Cosign](https://docs.sigstore.dev/cosign/signing/signing_with_blobs/) for keyless signing. It needs no long-lived signing key or registry token.
-- Enable [immutable releases](https://docs.github.com/en/code-security/supply-chain-security/understanding-your-software-supply-chain/immutable-releases) in GitHub. Check [GHCR access](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry) after the first push. A public repository can have a private package. Set the package to public if anyone should be able to pull it.
+- Allow the publishing job to publish releases and obtain a GitHub OIDC identity. GitHub issues temporary credentials. The job uses [Cosign](https://docs.sigstore.dev/cosign/signing/signing_with_blobs/) for keyless signing. It needs no long-lived signing key or registry token.
+- Enable [immutable releases](https://docs.github.com/en/code-security/supply-chain-security/understanding-your-software-supply-chain/immutable-releases) in GitHub.
 
 ## Create a release
 
@@ -22,20 +22,21 @@ git push origin refs/tags/v1.0.0
 
 The [release workflow](../.github/workflows/release.yml) calls both test and dependency workflows on that tag. It checks database permissions and migrations, runs GreenMail with Chromium, rehearses the deployment on isolated networks and verifies the archive. The rehearsal uses synthetic accounts and a temporary proxy. It has no access to the live site.
 
-The runner exports the plugin from the exact Linux amd64 image used by GreenMail. Trivy produces a CycloneDX inventory and a separate vulnerability report. Fixable high and critical image findings block publication. The report includes findings without a listed fix. Review those separately. The scanner covers the web image, including the plugin. It excludes the separate database, Redis and gateway images and any extensions the site installs at startup.
+The runner builds the plugin once and packages it with startup hooks, SQL and gateway configuration. [The bundle builder](../bin/bundle.py) writes the exact GitHub release URL and archive checksum into `stack.yaml`. GreenMail uses that bundle with the official Roundcube Apache image. The [deployment rehearsal](../tests/deployment.py) uses a local HTTPS server. It checks a bad download, installation, offline reuse, key preservation and denial of access when the plugin is missing.
 
-Download `image-reports` from the Actions run before approving a protected release. The candidate expires after seven days. Only the publishing job receives write access. It checks the tag, refuses an existing image tag, pushes the tested image and signs its digest. The deployment file pins the digest for web, admin and cleanup. The job signs the checksum list, verifies both signatures and creates the GitHub release with generated notes.
+Trivy scans the upstream Linux amd64 image used by GreenMail. Fixable high and critical findings block publication. Review remaining advisories in the Actions artifact `image-reports`. Composer checks the plugin lock file separately. These checks exclude the gateway, PostgreSQL, Redis and optional site plugins.
+
+The candidate expires after seven days. Only the publishing job gets write access. It compares the plugin, startup files and stack with the tagged commit and checks that the tag still points there. It signs and verifies the checksum list before creating the GitHub release. The official image stays on Docker Hub.
 
 ## What to distribute
 
 | File | Purpose |
 |---|---|
-| `passkeys-vX.Y.Z-deploy.tar.gz` | Portainer and Docker Compose stack, settings, proxy, schema, migration, role scripts and guides |
-| `passkeys-COMMIT.tar.gz`, `.manifest.json` and `.sha256` | Plugin with the CLI and PHP dependency for [offline verification](OPERATIONS.md#build-and-verify-the-plugin-archive) against a clean checkout |
-| `image.txt` | Exact GHCR image reference, including its signed digest |
-| `image.cdx.json` and `vulnerabilities.json` | Software inventory and advisory report for that image |
-| `SHA256SUMS` and `SHA256SUMS.sigstore.json` | Checksums for all seven files and the signature bundle that authenticates them |
+| `stack.yaml` | Ready to paste into Portainer after verification |
+| `passkeys-vX.Y.Z-deploy.tar.gz` | Plugin and support files downloaded automatically by the stack |
+| `passkeys-COMMIT.tar.gz`, `.manifest.json` and `.sha256` | Plugin, CLI and locked dependency for [offline verification](OPERATIONS.md#build-and-verify-the-plugin-archive) |
+| `roundcube-image.txt` | Official Roundcube image digest tested for this release |
+| `image.cdx.json`, `plugin.cdx.json` and `vulnerabilities.json` | Separate software inventories and the upstream image advisory report |
+| `SHA256SUMS` and `SHA256SUMS.sigstore.json` | Checksums for all nine files and the signature bundle |
 
-After publication, [verify the release](PORTAINER.md#2-verify-a-release) from a separate directory. A tag is convenient for discovery. Use the signed digest for deployment.
-
-If a job fails after pushing the image, there may be an image without a completed GitHub release. Do not deploy it. Inspect the failed run and use a new version for a corrected release. Never move a published tag.
+After publication, [verify the release](PORTAINER.md#2-verify-a-release) from a separate directory. Keep the assets public so the installer can download the archive without credentials. Use a new version for any correction. Never move a published tag.
